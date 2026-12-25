@@ -558,6 +558,64 @@ test('a place nobody asks about is forgotten a minute after its answer runs out,
   assert.equal(await up.count(), 4);
 });
 
+test('places within 160 m share one answer, and its next one; an answer never says where it was asked for', async (t) => {
+  // An aircraft inbound: each answer lasts 10 s. Its `r` is the place adsb.lol was asked about.
+  const up = await upstream(t, (url) => {
+    const r = url.split('/point/')[1];
+    return Response.json({ ac: [{ hex: 'abc123', r, lat: parseFloat(r) - 0.045, lon: -118, alt_baro: 3000, gs: 250, track: 0, seen_pos: 0, dst: 2.7, dir: 180 }], now: Date.now() });
+  });
+  const quick = join(up.dir, 'timeout.mjs'); // the queue's 1.6 s gap cut to a millisecond
+  await writeFile(quick, 'const wait = setTimeout; globalThis.setTimeout = (fn, ms, ...rest) => wait(fn, Math.min(ms, 1), ...rest);');
+  const s = await server(t, { ...up.env, NODE_OPTIONS: `${up.env.NODE_OPTIONS} --import=${quick}` });
+  let n = 0;
+  const ask = async (sec, lat, lon = -118) => {
+    await up.at(sec * 1000);
+    const res = await s.request(`/api/aircraft?lat=${lat}&lon=${lon}`, { 'cf-connecting-ip': `192.0.2.${n++ % 250}` });
+    assert.equal(res.status, 200);
+    const [row] = JSON.parse(res.body).ac;
+    assert.ok(!('dst' in row) && !('dir' in row), 'measured from the place asked about');
+    return row.r.split('/').slice(0, 2).join();
+  };
+  // Two devices 22 m apart, either side of a rounding edge, for a minute: whichever asks first when the
+  // answer has run out, it is the same place's.
+  for (let i = 0; i < 6; i++) {
+    const pair = i % 2 ? [34.0006, 34.0004] : [34.0004, 34.0006];
+    for (const lat of pair) assert.equal(await ask(i * 11, lat), '34.000,-118.000');
+  }
+  assert.equal(await up.count(), 6, 'one request a period, not two');
+  // Two places 400 m apart still have an answer each.
+  await ask(100, 35);
+  await ask(100, 35.0036);
+  assert.equal(await up.count(), 8);
+  // Of two neighbours the nearest answers. A place with an answer of its own keeps it.
+  await ask(200, 36, -118.001);
+  await ask(200, 36.002);
+  assert.equal(await ask(200, 36.001), '36.002,-118.000');
+  assert.equal(await ask(200, 36, -118.001), '36.000,-118.001');
+  assert.equal(await up.count(), 10);
+  // Midway between two that nobody else asks about any more, only one is kept going.
+  await ask(300, 37);
+  await ask(300, 37.002);
+  const before = await up.count();
+  const served = new Set();
+  for (let i = 1; i <= 4; i++) for (let j = 0; j < 2; j++) served.add(await ask(300 + i * 11, 37.001));
+  assert.equal(served.size, 1);
+  assert.equal(await up.count(), before + 4);
+});
+
+test('an answer shared by a neighbour comes with the same weather, asked for once', async (t) => {
+  const up = await upstream(t, (url) => url.includes('/v1/forecast')
+    ? Response.json({ hourly: { time: [0], temperature_2m: [Number(new URL(url).searchParams.get('latitude'))] } })
+    : Response.json({ ac: [], now: Date.now() }));
+  const s = await server(t, { ...up.env, TEST_WEATHER: '1' });
+  const ask = async (lat) => JSON.parse((await s.request(`/api/aircraft?lat=${lat}&lon=-118`, { 'cf-connecting-ip': '192.0.2.8' })).body).weather;
+  let own = null;
+  for (let i = 0; i < 100 && !own; i++) { own = await ask(34); if (!own) await new Promise((done) => setTimeout(done, 50)); }
+  assert.equal(own.temperature_2m, 34);
+  assert.deepEqual(await ask(34.001), own, 'none, or its own, would say the answer was a neighbour\'s');
+  assert.equal(await up.count(), 2, 'one flight request and one for the weather');
+});
+
 test('a provider reset delay longer than a day is held to a day', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'hfs-reset-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -1163,7 +1221,7 @@ test('live weather is rounded, cached through failure and uses the existing upst
     globalThis.fetch = async (url, options) => {
       if (String(url).includes('/v1/forecast')) {
         appendFileSync(${JSON.stringify(calls)}, JSON.stringify({url, ua:options.headers['user-agent']})+'\\n');
-        if (String(url).includes('latitude=12.347')) throw Error('offline');
+        if (String(url).includes('latitude=12.357')) throw Error('offline');
         return Response.json({hourly:{time:[Math.floor(Date.now()/1000)],temperature_2m:[20],temperature_80m:[19],wind_speed_10m:[5],wind_direction_10m:[0]}});
       }
       return Response.json({ac:[],now:Date.now()});
@@ -1177,7 +1235,7 @@ test('live weather is rounded, cached through failure and uses the existing upst
     await new Promise(done => setTimeout(done, 10));
     assert.ok(i < 99, 'background refresh completes');
   }
-  const failed = '/api/aircraft?lat=12.3471&lon=-65.4321';
+  const failed = '/api/aircraft?lat=12.3571&lon=-65.4321';
   assert.equal(JSON.parse((await request(failed)).body).weather, null);
   await new Promise(done => setTimeout(done, 1200));
   for (let i = 0; i < 3; i++) assert.equal(JSON.parse((await request(failed)).body).weather, null);

@@ -24,11 +24,15 @@ import { staleAfter } from './public/status.js';
 export const FAST_S = 10;
 export const SLOW_S = 60;
 export const RUNWAY_S = 30; // the quiet cadence within RUNWAY_KM of a runway
-const RUNWAY_KM = 5; // a takeoff from a runway this close is heard within seconds of starting its roll
-const SLANT_KM = 10; // predict.js has a heavy jet audible outdoors to about 6 km at the default level, further below it
+// An answer also serves the places this close to the one it was asked for (server.js): far enough for the
+// eight rounded places around it, anywhere. The three distances below allow for it, so a quiet answer
+// is as sure for each of them as for the place itself.
+export const NEAR_KM = 0.16;
+const RUNWAY_KM = 5 + NEAR_KM; // a takeoff from a runway this close is heard within seconds of starting its roll
+const SLANT_KM = 10 + NEAR_KM; // predict.js has a heavy jet audible outdoors to about 6 km at the default level, further below it
 const AHEAD_S = 900; // "audible within about 15 minutes", on its present heading
 const ELEV_KM = 1; // the place's own height, and a descent meanwhile, are not known: allowed for
-const GROUND_KM = 8; // taxiing this close: it may take off from a runway beside the place
+const GROUND_KM = 8 + NEAR_KM; // taxiing this close: it may take off from a runway beside the place
 const TAXI_KT = 3; // slower than this on the ground is stopped
 export const TAXIED_S = 600; // after a taxi, so an aircraft held short or lined up and stopped still counts
 
