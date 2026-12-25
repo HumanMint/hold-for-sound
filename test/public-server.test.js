@@ -251,6 +251,10 @@ test('an outage pauses the provider from its third failure, a minute at most, an
   const before = await count();
   for (const after of [1, 12]) assert.equal((await ask(s + after, 35))[0].status, 502);
   assert.equal(await count(), before + 2);
+  // Failures from before a while in which nobody asked do not count.
+  for (const after of [24, 400, 411]) assert.equal((await ask(s + after, 35))[0].status, 502);
+  assert.equal((await ask(s + 422, 35))[0].status, 502);
+  assert.equal((await ask(s + 433, 35))[0].status, 503);
 });
 
 test('a malformed successful upstream response never becomes an empty fresh sky', async (t) => {

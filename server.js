@@ -162,6 +162,7 @@ const flightPaused = () => {
 // the last one counted are the same one, however many places are watched: a blip under 20 s pauses nothing.
 function failed(feed, now = Date.now()) {
   if (now - feed.failedAt < FAST_S * 1000) return;
+  if (now - feed.failedAt > 5 * MIN) feed.failures = 0; // nobody asked meanwhile: not in a row
   feed.failedAt = now;
   if (++feed.failures > 2) feed.down = now + Math.min(20 * 2 ** (feed.failures - 3), 60) * 1000;
 }
