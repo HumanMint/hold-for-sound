@@ -58,14 +58,6 @@
         <p id="hereGoes">Asked only when pressed.</p>
       </div>
       <p id="site" aria-live="polite"></p>
-      <fieldset id="examples" class="examples">
-        <legend>Try a live location</legend>
-        <div>
-          <button type="button" class="quiet" data-q="33.9384, -118.4393" data-name="Dockweiler Beach · LAX">Dockweiler Beach<span>Los Angeles · LAX</span></button>
-          <button type="button" class="quiet" data-q="38.8639, -77.0434" data-name="Gravelly Point · DCA">Gravelly Point<span>Washington, DC · DCA</span></button>
-          <button type="button" class="quiet" data-q="37.6031, -122.3631" data-name="Bayfront Park · SFO">Bayfront Park<span>San Francisco · SFO</span></button>
-        </div>
-      </fieldset>
       </div>
       <div class="setup-sound">
       <fieldset>
@@ -84,7 +76,14 @@
       <p class="ends"><span>Quiet set</span><span>Noisy set</span></p>
       <p id="floorBy"></p>
       </div>
-
+      <fieldset id="examples" class="examples">
+        <legend>Try a live location</legend>
+        <div>
+          <button type="button" class="quiet" data-q="33.9384, -118.4393" data-name="Dockweiler Beach · LAX">Dockweiler Beach<span>Los Angeles · LAX</span></button>
+          <button type="button" class="quiet" data-q="38.8639, -77.0434" data-name="Gravelly Point · DCA">Gravelly Point<span>Washington, DC · DCA</span></button>
+          <button type="button" class="quiet" data-q="37.6031, -122.3631" data-name="Bayfront Park · SFO">Bayfront Park<span>San Francisco · SFO</span></button>
+        </div>
+      </fieldset>
     </form>
 </dialog>
 <dialog id="crew-confirm" aria-labelledby="crew-title">
@@ -111,9 +110,9 @@
     </div>
   </section>
   <p class="signal"><span id="feed"></span> <span id="awake"></span></p>
-  <!-- Filled by map.js and listen.js. Each owns everything inside its own element. -->
+  <!-- The map and the listening panel are filled by map.js and listen.js. Each owns everything inside its
+       own element. The order is the one a phone shows and a screen reader reads. -->
   <section id="map" aria-label="Map of aircraft around the set"></section>
-  <section id="listen" aria-label="What the microphone hears"></section>
   <section class="traffic">
     <h2>Aircraft you'll hear</h2>
     <ol id="upcoming" class="rows"></ol>
@@ -121,6 +120,7 @@
     <h3>Taxiing, may take off</h3>
     <ol id="ground" class="rows"></ol>
   </section>
+  <section id="listen" aria-label="What the microphone hears"></section>
   <section class="history">
     <h2>Log</h2>
     <ul id="log" aria-live="polite"></ul>

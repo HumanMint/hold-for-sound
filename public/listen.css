@@ -22,7 +22,7 @@
 /* Whenever the panel has words of its own to head it: listening, the demo, or a microphone problem. */
 #listen:has(> .say:not([hidden])) > h2 { display: var(--heading, block); }
 /* The words have room for a headline and the line or two after it (two, or what the page says with
-   --say-lines) and are never taller: the chart under them, and on a phone the list under that, must
+   --say-lines) and are never taller: the chart under them must
    not move each time the words change. listen-view.js keeps them that short; any that still do not
    fit (large text) can be scrolled to. */
 #listen > .say { grid-row: 2; height: calc(var(--title, var(--text-l) * 1.2) + var(--text-m) * 1.5 * var(--say-lines, 2)); overflow-y: auto; }
