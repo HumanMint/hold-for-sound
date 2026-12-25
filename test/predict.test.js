@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ENVIRONMENTS, predict, ifDeparts, unseen, windEnds } from '../public/predict.js';
+import { ENVIRONMENTS, predict, predictAt, ifDeparts, unseen, windEnds } from '../public/predict.js';
 import { remember, motion } from '../public/motion.js';
 import { status } from '../public/status.js';
 
@@ -122,6 +122,75 @@ test('on the ground a stale heading or a lagging track never hides a takeoff', (
     const told = status([{ ...w, start: now + w.startS * 1000, end: now + w.endS * 1000 }], now, now);
     assert.deepEqual([told.state, told.until], [w.startS <= 0 ? 'hold' : 'soon', now + (w.startS <= 0 ? w.endS : w.startS) * 1000], `${s} s in`);
   }
+});
+
+// The parts of a predicted path at or above `floor`, each { from, to, peak }, however short the quiet between.
+const loudParts = (path, floor) => {
+  const out = [];
+  let last;
+  for (const p of path) {
+    if (p.db < floor) continue;
+    if (last && p.t - last.t === 2) Object.assign(out.at(-1), { to: p.heardAt, peak: Math.max(out.at(-1).peak, p.db) });
+    else out.push({ from: p.heardAt, to: p.heardAt, peak: p.db });
+    last = p;
+  }
+  return out;
+};
+
+test('a short dip under the level never ends a window with a louder pass behind it', () => {
+  // Rolling at 140 kt, 4 km short of the set at the far side of the runway's end: indoors it is just
+  // heard, dips for about 3 s as its engines are cut back, and then passes 17 dB louder.
+  const { floor } = ENVIRONMENTS.indoors;
+  const far = [{ airport: 'TEST', ends: [{ id: '09', lat: 34, lon: lon(-7000) }, { id: '27', lat: 34, lon: lon(-4000) }] }];
+  const rolling = { ...jet, t: 'A321', lon: lon(-5600), gs: 140, track: 90, seen_pos: 0 };
+  const w = run(rolling, 'indoors', { runways: far });
+  const [faint, loud, ...more] = loudParts(w.path, floor);
+  assert.ok(more.length === 0 && loud.from - faint.to < 4 && loud.peak > faint.peak + 15, 'there is a dip, and it hides the pass');
+  assert.deepEqual([w.startS, w.endS, w.peakDb], [faint.from, loud.to, loud.peak], 'one window, from the faint start to the end of the pass');
+  // With now in the middle of the dip, the hold goes on.
+  const during = run({ ...rolling, seen_pos: (faint.to + loud.from) / 2 }, 'indoors', { runways: far });
+  assert.ok(during.startS <= 0 && during.endS > 20, `${during.startS} to ${during.endS}`);
+
+  // Every takeoff, from lined up to just airborne, towards sets at every distance: nothing louder is left out.
+  for (const [t, category] of [['A321', 'A3'], ['B77W', 'A5'], ['B738', 'A3']]) {
+    for (const km of [0.5, 1, 2, 3, 4, 5, 6, 8, 10]) for (const [gone, gs, ft, rate] of [[0, 0, 'ground', 0], [250, 60, 'ground', 0], [1400, 140, 'ground', 0], [1700, 155, 150, 1500], [2900, 165, 800, 2500]]) {
+      const ends = [{ id: '09', lat: 34, lon: lon(-3000 - km * 1000) }, { id: '27', lat: 34, lon: lon(-km * 1000) }];
+      const ac = { hex: 'abc', t, category, lat: 34, lon: lon(-3000 - km * 1000 + gone), gs, alt_baro: ft, baro_rate: rate, track: 90, true_heading: 90, seen_pos: 0 };
+      for (const env of Object.keys(ENVIRONMENTS)) {
+        const win = run(ac, env, { runways: [{ airport: 'TEST', ends }] });
+        if (win) assert.equal(win.peakDb, Math.max(...win.path.filter((p) => p.heardAt >= 0).map((p) => p.db)), `${t} ${km} km ${gs} kt ${env}`);
+      }
+    }
+  }
+});
+
+test('two passes with a real quiet between them stay two: the later one is predicted once the first is over', () => {
+  // An airliner climbing towards the set from 12 km out is taken to level off 2 min on: at that power
+  // it is not heard for 23 s, and then is again, closer.
+  const { floor } = ENVIRONMENTS.outdoors;
+  const climbing = { ...inbound, lat: 34 - 12 / 111.195, alt_baro: 1500, baro_rate: 2500, seen_pos: 0 };
+  const gs = [100, 130, 160].find((kt) => loudParts(run({ ...climbing, gs: kt }, 'outdoors').path, floor)[1]?.from > 100);
+  const ac = { ...climbing, gs };
+  const w = run(ac, 'outdoors');
+  const [first, second] = loudParts(w.path, floor);
+  assert.ok(second.from - first.to > 16, `${second.from - first.to} s of quiet`);
+  assert.equal(w.endS, first.to, 'the hold ends when the quiet starts');
+  // The same flight, 5 s into the quiet: the later pass is the one predicted, before it is heard.
+  const later = first.to + 5;
+  const next = run({ ...ac, seen_pos: later }, 'outdoors', { maxAge: Infinity });
+  assert.ok(next.startS > 10 && Math.abs(next.startS - (second.from - later)) < 2 && next.peakDb > w.peakDb, `in ${next.startS} s`);
+});
+
+test('at brake release the noise behind the engines goes behind, not towards a set ahead', () => {
+  const start = (east) => {
+    const ends = [{ id: '09', lat: 34, lon: lon(east) }, { id: '27', lat: 34, lon: lon(east + 3000) }];
+    const ac = { ...jet, t: 'B738', lon: lon(east), gs: 0, true_heading: 90, seen_pos: 0 };
+    return run(ac, 'outdoors', { runways: [{ airport: 'TEST', ends }], floor: -Infinity }).path;
+  };
+  const ahead = start(-7000); // the set is 7 km down the runway's line
+  const behind = start(7000);
+  assert.ok(behind[0].db > ahead[0].db + 2, `${behind[0].db} dB behind, ${ahead[0].db} ahead`);
+  assert.ok(ahead[0].db < ahead[1].db, 'and it only grows as it comes');
 });
 
 test('an aircraft at runway level that still reports itself as flying is treated as rolling', () => {

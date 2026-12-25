@@ -43,7 +43,7 @@ All optional, as environment variables:
 
 ## How it predicts
 
-Every 5 seconds the page takes the aircraft within 30 nautical miles (in public mode it asks the server only when the last answer may have changed, and works from that one until then) and steps each one's path forward 8 minutes, estimating the loudness at the set from the aircraft's type, flight phase, direction, distance, height and the building's insulation. An aircraft is listed when that estimate rises above the warning level.
+Every 5 seconds the page takes the aircraft within 30 nautical miles (in public mode it asks the server only when the last answer may have changed, and works from that one until then) and steps each one's path forward 8 minutes, estimating the loudness at the set from the aircraft's type, flight phase, direction, distance, height and the building's insulation. An aircraft is listed when that estimate rises above the warning level. A dip under it of up to 16 seconds, as when engines are cut back after takeoff, does not end the warning; after a longer quiet a second pass gets a warning of its own (`shortcut:` the 16 seconds come from made-up takeoffs, not recordings).
 
 The microphone choices keep separate learned observations: Outdoors, Indoors (windows shut), Warehouse (a converted or lightweight stage), and Soundstage (purpose-built). Existing saved choices keep their meanings.
 
