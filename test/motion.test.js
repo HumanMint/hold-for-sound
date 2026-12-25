@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ENVIRONMENTS, predict } from '../public/predict.js';
-import { remember, motion, KEEP_S, MAX_REPORTS } from '../public/motion.js';
+import { remember, motion, arrivals, KEEP_S, MAX_REPORTS } from '../public/motion.js';
 import { status } from '../public/status.js';
 import { follow } from '../public/lost.js';
 
@@ -106,6 +106,44 @@ test('a backtracking aircraft that slows with its position stuck is no takeoff',
     ...Array(4).fill(['lined up on', 'soon', false]),
     ...Array(5).fill(['lined up on', 'soon', true]),
   ]);
+});
+
+test('braking on the runway is a landing, and speeding up there a takeoff, whatever came before', () => {
+  // The speeds one jet reports, 5 s apart: is it counted as just landed after each?
+  const landed = (speeds, more = {}, before = []) => {
+    const history = new Map();
+    const arrivingAt = new Map(before);
+    return speeds.map((gs, i) => {
+      const now = T0 + i * 5000;
+      const rows = [row(i * 200, 0, { category: 'A3', alt_baro: 'ground', gs, track: 90, ...more })];
+      remember(history, rows, now);
+      arrivals(arrivingAt, history, rows, now);
+      return arrivingAt.has('heli01');
+    });
+  };
+  assert.deepEqual(landed([91, 75, 57, 40, 22]), [false, true, true, true, true]);
+  assert.deepEqual(landed([124, 104], { alt_baro: -50 }), [false, true], 'still reporting itself as flying');
+  // It cannot be told: one report, or a speed that hardly changes. It is no landing.
+  assert.deepEqual(landed([91]), [false]);
+  assert.deepEqual(landed([91, 88, 86]), [false, false, false]);
+  assert.deepEqual(landed([91, null, undefined, 93]), Array(4).fill(false), 'no speed is not a slow one');
+  assert.deepEqual(landed([91, 88, 86, 82]), [false, false, false, true], '9 kt in 15 s');
+  // A takeoff roll never is, from standing to the air, nor a taxi that slows to line up.
+  assert.deepEqual(landed([0, 14, 34, 54, 74, 93, 112, 131, 150, 165, 158]), Array(11).fill(false), 'and it may lose speed as it lifts off');
+  assert.deepEqual(landed([30, 34, 20, 8, 0]), Array(5).fill(false));
+  // A touch and go, one that turned round, and one low speed misread in a roll: taking off again at once.
+  assert.deepEqual(landed([110, 90, 76, 95, 120]), [false, true, true, false, false]);
+  assert.deepEqual(landed([0, 12, 32, 52], {}, [['heli01', T0 - 60_000]]), [true, true, true, false]);
+  assert.deepEqual(landed([60, 80, 62, 118]), [false, false, true, false]);
+  // A helicopter in the air that is next seen on the ground has landed: it is no jet lined up.
+  const heli = new Map();
+  const history = new Map();
+  for (const [s, alt_baro] of [[0, 200], [5, 'ground']]) {
+    const rows = [row(0, 0, { alt_baro, gs: 0 })];
+    remember(history, rows, T0 + s * 1000);
+    arrivals(heli, history, rows, T0 + s * 1000);
+  }
+  assert.equal(heli.get('heli01'), T0);
 });
 
 test('a position no aircraft could have flown to starts its history again', () => {

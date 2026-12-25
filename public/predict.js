@@ -180,6 +180,11 @@ function helicopter(ac, pos, alt0, vz, site, m) {
   };
 }
 
+// m/s: an aircraft on the ground whose last reported rate is a descent faster than this has just landed.
+// shortcut: none of 24 recorded takeoff rolls reported on the ground had one; some reported in the air did,
+// as they rotated, so there it says nothing.
+const DESCENT_MS = -1;
+
 // After touchdown: the rollout. It brakes down the runway at ROLLOUT_DECEL, with reverse thrust and
 // brakes as loud as the approach at first and quieter as it slows, and goes quiet at taxiing speed.
 // shortcut: guesses, from 10 arrivals at that airport that went on being heard for half of the 30 s
@@ -316,7 +321,8 @@ export function predictAt(ac, site, { loss, runways = [], landed = false, trim =
       // Which way is heard soonest can differ from one floor to the next.
       return floors.map((_, i) => heard.map((wins) => wins[i]).filter(Boolean).sort((a, b) => a.startS - b.startS || b.peakDb - a.peakDb)[0] ?? null);
     }
-    path = landed ? landedRoll(ac, pos, site, runways, undefined, way) : takeoff(ac, pos, site, runways, undefined, motion, way);
+    // The feed goes on giving the last rate of descent for a while: on the ground, that is a landing.
+    path = landed || (vz < DESCENT_MS && !motion?.gaining) ? landedRoll(ac, pos, site, runways, undefined, way) : takeoff(ac, pos, site, runways, undefined, motion, way);
   } else {
     const altFt = ac.alt_geom ?? ac.alt_baro;
     if (typeof altFt !== 'number') return none;

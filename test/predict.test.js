@@ -209,6 +209,17 @@ test('an aircraft at runway level that still reports itself as flying is treated
   assert.equal(run({ ...fast, alt_baro: 1500 }, 'outdoors', { runways }).phase, undefined); // really flying
 });
 
+test('on the ground, a rate of descent still in the feed means it has just landed, unless it is speeding up', () => {
+  const down = { ...jet, lon: lon(-4000), gs: 90, track: 90, baro_rate: -680 };
+  const at = (ac, motion) => run(ac, 'outdoors', { runways, floor: -Infinity, motion })?.phase;
+  assert.equal(at(down), 'landing on');
+  assert.equal(at({ ...down, baro_rate: -64 }), 'taking off from', 'too small to say');
+  assert.equal(at({ ...down, baro_rate: undefined }), 'taking off from');
+  assert.equal(at(down, { gaining: true }), 'taking off from', 'a touch and go');
+  // In the air at runway level it says nothing: some takeoffs give one as they rotate.
+  assert.equal(at({ ...down, alt_baro: 0 }), 'taking off from');
+});
+
 test('a helicopter low over a runway is a helicopter, never a jet lined up, landing or rolling', () => {
   const heli = { hex: 'def456', category: 'A7', lat: 34, lon: lon(-4500), alt_baro: 100, gs: 0, track: 90, seen_pos: 0 };
   const at = (more, extra) => run({ ...heli, ...more }, 'outdoors', { runways, floor: -Infinity, ...extra });

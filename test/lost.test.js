@@ -1,5 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { read } from '../log.js';
+import { remember, motion, arrivals } from '../public/motion.js';
 import { ENVIRONMENTS, predict } from '../public/predict.js';
 import { follow, LOST_S, CAP_S, UNSURE_S } from '../public/lost.js';
 import { status } from '../public/status.js';
@@ -289,7 +293,7 @@ test('the rest of a rollout does not count as arriving again, so a later departu
   assert.deepEqual(rolling.tracks.map((t) => [t.phase, t.runway, t.rollout]), [['landing on', '27', true]]);
   assert.equal(arrivingAt.get(final27.hex), T0, 'still counted from the approach');
   // The same aircraft, 3 min after its approach, rolling east down 09: a takeoff, not another rollout.
-  const out = poll(185, [{ ...final27, alt_baro: 'ground', lon: lon(-4500), gs: 60, track: 90, true_heading: 90 }]);
+  const out = poll(185, [{ ...final27, alt_baro: 'ground', lon: lon(-4500), gs: 60, track: 90, true_heading: 90, baro_rate: undefined }]);
   assert.deepEqual([out.windows.map((w) => [w.phase, w.runway]), state(out)], [[['taking off from', '09']], 'hold']);
 });
 
@@ -307,4 +311,39 @@ test('the path and the window worked out together are what predict() gives for e
   assert.deepEqual(windows.map((w) => w.hex), ['abc123', 'f1a127', 'b0th']);
   assert.deepEqual([tracks[3].runway, windows[2].runway], ['36', '09'], 'the way it goes is chosen for each floor');
   assert.equal(windows[0].path, tracks[0].path, 'one flight, worked out once');
+});
+
+test('a jet braking on the runway when the page opens has landed: it is never called a takeoff for long, nor lined up', () => {
+  // The recording's runway 06R/24L, and its polls from `from` seconds in, as app.js takes them.
+  const lax = { lat: 33.938, lon: -118.44, elevM: 20 };
+  const rw = [{ airport: 'KLAX', elevM: 33, ends: [{ id: '6R', lat: 33.94682, lon: -118.434693 }, { id: '24L', lat: 33.95047, lon: -118.399063 }] }];
+  const frames = read(fileURLToPath(new URL('fixtures/lax.jsonl', import.meta.url)));
+  const says = (flight, from) => {
+    const [known, history, arrivingAt] = [new Map(), new Map(), new Map()];
+    const out = [];
+    for (const { at: now, ac } of frames.filter((f) => f.at >= frames[0].at + from * 1000).slice(0, 12)) {
+      remember(history, ac, now);
+      if (!history.started) for (const a of ac) if (a.alt_baro === 'ground') arrivingAt.set(a.hex, now - 180_000);
+      history.started = true;
+      arrivals(arrivingAt, history, ac, now);
+      const { tracks } = follow(known, ac, now, lax, (a) => ({ ...ENVIRONMENTS.outdoors, runways: rw, landed: now - (arrivingAt.get(a.hex) ?? 0) < 180_000, motion: motion(history.get(a.hex)) }));
+      for (const use of tracks) if (use.phase === 'landing on' && !use.rollout) arrivingAt.set(use.hex, now);
+      const t = tracks.find((x) => x.flight === flight);
+      out.push(t && `${t.phase} ${t.runway}`);
+    }
+    return out;
+  };
+  const down = (list) => list.every((x) => x == null || x === 'landing on 6R');
+  // 91 kt and braking in the first answer, which still gives its rate of descent: landed at once.
+  const first = says('AAL170', 0);
+  assert.ok(first[0] === 'landing on 6R' && down(first), String(first));
+  // Reporting itself as flying, at -50 ft: one report cannot tell it from a takeoff, so that is what it
+  // is called, until its speed is seen to fall.
+  for (const from of [82, 88, 99, 104]) {
+    const list = says('UAL1169', from);
+    assert.equal(list[0], 'taking off from 6R', `${from} s: when it cannot be told, it keeps warning`);
+    assert.ok(down(list.slice(2)) && list.includes('landing on 6R'), `${from} s: ${list}`);
+  }
+  const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  assert.match(app, /remember\(moves, data\.ac, now\);[^]*arrivals\(arrivingAt, moves, data\.ac, now\);[^]*follow\(known, data\.ac,/);
 });

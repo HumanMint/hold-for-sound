@@ -4,7 +4,7 @@ import { parse as crewParse, link as crewLink, matches as crewMatches } from './
 import { follow } from './lost.js';
 import { notHeard } from './unheard.js';
 import { widen } from './widen.js';
-import { remember, motion } from './motion.js';
+import { remember, motion, arrivals } from './motion.js';
 import { status, steady, staleAfter } from './status.js';
 import { locate, blocked, failed, WAIT_MS } from './locate.js';
 import { engine, shape, ENGINE_NAME } from './engine.js';
@@ -271,6 +271,7 @@ async function poll() {
     // First poll: aircraft already on the ground may have just landed, so count them as arriving 3 min ago.
     // That holds back taxi warnings for them for a while without hiding a takeoff.
     if (!lastData) for (const ac of data.ac) if (ac.alt_baro === 'ground') arrivingAt.set(ac.hex, now - 180_000);
+    arrivals(arrivingAt, moves, data.ac, now); // one braking on the runway has landed, though its approach was not seen
     const sinceArriving = (ac) => now - (arrivingAt.get(ac.hex) ?? 0);
     const opts = (ac) => ({
       loss: ENVIRONMENTS[form.env.value].loss,
