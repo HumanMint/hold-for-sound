@@ -29,7 +29,15 @@
       <span id="where">Choose a location</span>
       <span id="levels"></span>
   </div>
-  <button type="button" id="change" class="quiet" aria-haspopup="dialog">Set up</button>
+  <!-- "Set up" in words until a set is watched, then the two icons (app.js showSetup). share.js puts its
+       two marks first in this group. -->
+  <div class="actions">
+    <button type="button" id="crew" class="quiet icon" title="Crew link" hidden><span>Crew link</span>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path class="link" d="M11 7.8 13.6 5.2a3.7 3.7 0 0 1 5.2 5.2L15.4 13.8a3.7 3.7 0 0 1-5.2 0M13 16.2 10.4 18.8a3.7 3.7 0 0 1-5.2-5.2L8.6 10.2a3.7 3.7 0 0 1 5.2 0"/><path class="done" d="M5 12.5l4.5 4.5L19 7.5"/></svg></button>
+    <span id="crew-said" role="status"></span>
+    <button type="button" id="change" aria-haspopup="dialog"><span>Set up</span>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="2.6"/><circle cx="12" cy="12" r="6.2"/><circle cx="12" cy="12" r="8.6" stroke-width="3" stroke-dasharray="3.2 3.554" stroke-dashoffset="1.6" stroke-linecap="butt"/></svg></button>
+  </div>
 </header>
 <dialog id="settings" class="setup-dialog" aria-labelledby="setup-title">
   <div class="dialog-heading">
@@ -50,16 +58,6 @@
         <p id="hereGoes">Asked only when pressed.</p>
       </div>
       <p id="site" aria-live="polite"></p>
-      <button type="button" id="crew" class="quiet" hidden>Crew link</button>
-      <input type="text" id="crew-url" aria-label="Crew link" readonly hidden>
-      <fieldset id="examples" class="examples">
-        <legend>Try a live location</legend>
-        <div>
-          <button type="button" class="quiet" data-q="33.9384, -118.4393" data-name="Dockweiler Beach · LAX">Dockweiler Beach<span>Los Angeles · LAX</span></button>
-          <button type="button" class="quiet" data-q="38.8639, -77.0434" data-name="Gravelly Point · DCA">Gravelly Point<span>Washington, DC · DCA</span></button>
-          <button type="button" class="quiet" data-q="37.6031, -122.3631" data-name="Bayfront Park · SFO">Bayfront Park<span>San Francisco · SFO</span></button>
-        </div>
-      </fieldset>
       </div>
       <div class="setup-sound">
       <fieldset>
@@ -78,12 +76,26 @@
       <p class="ends"><span>Quiet set</span><span>Noisy set</span></p>
       <p id="floorBy"></p>
       </div>
-
+      <fieldset id="examples" class="examples">
+        <legend>Try a live location</legend>
+        <div>
+          <button type="button" class="quiet" data-q="33.9384, -118.4393" data-name="Dockweiler Beach · LAX">Dockweiler Beach<span>Los Angeles · LAX</span></button>
+          <button type="button" class="quiet" data-q="38.8639, -77.0434" data-name="Gravelly Point · DCA">Gravelly Point<span>Washington, DC · DCA</span></button>
+          <button type="button" class="quiet" data-q="37.6031, -122.3631" data-name="Bayfront Park · SFO">Bayfront Park<span>San Francisco · SFO</span></button>
+        </div>
+      </fieldset>
     </form>
 </dialog>
 <dialog id="crew-confirm" aria-labelledby="crew-title">
   <div class="dialog-heading"><h2 id="crew-title">Replace your set?</h2></div>
   <form method="dialog"><button value="use">Use crew link</button> <button value="keep" class="quiet" autofocus>Keep mine</button></form>
+</dialog>
+<!-- Where the browser can neither share the crew link nor copy it: to copy by hand. -->
+<dialog id="crew-copy" aria-labelledby="crew-copy-title">
+  <form method="dialog">
+    <div class="dialog-heading"><h2 id="crew-copy-title">Crew link</h2><button class="quiet">Close</button></div>
+    <input type="text" id="crew-url" aria-labelledby="crew-copy-title" readonly autofocus>
+  </form>
 </dialog>
 <main>
   <!-- The class says the state: hold, soon, clear, or none while there is nothing to go on. -->
@@ -98,9 +110,9 @@
     </div>
   </section>
   <p class="signal"><span id="feed"></span> <span id="awake"></span></p>
-  <!-- Filled by map.js and listen.js. Each owns everything inside its own element. -->
+  <!-- The map and the listening panel are filled by map.js and listen.js. Each owns everything inside its
+       own element. The order is the one a phone shows and a screen reader reads. -->
   <section id="map" aria-label="Map of aircraft around the set"></section>
-  <section id="listen" aria-label="What the microphone hears"></section>
   <section class="traffic">
     <h2>Aircraft you'll hear</h2>
     <ol id="upcoming" class="rows"></ol>
@@ -108,6 +120,7 @@
     <h3>Taxiing, may take off</h3>
     <ol id="ground" class="rows"></ol>
   </section>
+  <section id="listen" aria-label="What the microphone hears"></section>
   <section class="history">
     <h2>Log</h2>
     <ul id="log" aria-live="polite"></ul>

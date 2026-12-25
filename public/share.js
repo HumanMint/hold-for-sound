@@ -131,10 +131,10 @@ function build() {
       </form>
     </dialog>`,
   );
-  // In the top line on a tablet, along the bottom edge on a phone (share.css): places that are theirs
-  // alone, so showing them moves nothing.
-  document.querySelector('header').insertAdjacentHTML(
-    'beforeend',
+  // With the top line's other buttons on a tablet, along the bottom edge on a phone (share.css): neither
+  // moves anything below the top line.
+  document.querySelector('.actions').insertAdjacentHTML(
+    'afterbegin',
     `<div id="marks" hidden>
       <button type="button" value="heard">I hear an aircraft</button>
       <button type="button">Quiet now</button>
