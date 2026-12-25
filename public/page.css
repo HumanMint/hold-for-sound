@@ -390,8 +390,9 @@ footer p { max-width: 72ch; }
   }
   /* Keeping the screen on is the one thing here the mixer may have to do, so it goes first. */
   #awake[data-warn] { order: -1; }
-  /* The caption has its line and no more: what does not fit wraps out of sight. */
+  /* The caption has its line and no more: what does not fit wraps out of sight, and the feed's line is cut with an ellipsis. */
   .signal { align-self: start; height: var(--cap); overflow: hidden; }
+  #feed { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   /* The words sit straight under the readout and grow downwards, so a longer sentence moves nothing. */
   #status { container-type: size; flex-flow: column nowrap; align-items: stretch; justify-content: flex-start; gap: 0.5rem; overflow: hidden; }
   .notes { flex: none; }
@@ -423,7 +424,6 @@ footer p { max-width: 72ch; }
      line. The reminder is kept whole, and the feed's is cut short if the two do not fit. */
   .signal { flex-wrap: nowrap; }
   #awake { flex: none; }
-  #feed { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 }
 
 /* On its side: two columns. The left is when (the status over the timeline), the right is who and
