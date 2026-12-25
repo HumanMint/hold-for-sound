@@ -254,3 +254,31 @@ export function labelSides(heading) {
 const POINTS = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'];
 // Compass word for a direction given as metres east and north.
 export const compass = (x, y) => POINTS[((Math.round(Math.atan2(x, y) / RAD / 45) % 8) + 8) % 8];
+
+// The map's words, on fresh data: the notice over an empty map, and what is read out after how far it
+// reaches. `craft` are the aircraft it has a place for, `coming` the words for those of them that will
+// be heard, and `banner` the page's status. The banner also counts aircraft with no place on the map: one
+// lost while still due (`unsure`), a hold kept to its widened end once its track has gone, and one
+// taxiing whose position is too old to draw. Those are named, and the map says there is nothing, in
+// range or to hear, only while the banner is clear and counts none. Without the runways (`site`), that
+// leaves out takeoffs, and says so.
+export function wording(craft, coming, { windows, taxiing, site }, banner, now) {
+  const placed = new Set(craft.map((c) => c.hex));
+  const name = (w) => w.flight || w.hex;
+  const unplaced = (w) => !placed.has(w.hex);
+  const lost = windows.filter((w) => w.end > now && unplaced(w));
+  const names = [...new Set([...lost, ...taxiing.filter(unplaced)].map(name))];
+  const heard = [...coming, ...lost.map((w) => `${name(w)}, no position, ${w.unsure ? 'may still be audible' : w.start <= now ? 'heard now' : 'still due'}`)];
+  const none = banner === 'clear' && !names.length;
+  const blind = banner === 'clear' && !site.runways && 'Takeoffs not predicted.';
+  return {
+    notice: craft.length ? '' : names.length ? `No position: ${names.slice(0, 3).join(', ')}${names.length > 3 ? ' and more' : ''}.` : none ? ['No aircraft in range.', blind].filter(Boolean).join(' ') : '',
+    says: [
+      (craft.length || none) && `${craft.length} aircraft in range.`,
+      heard.length && `Predicted to be heard: ${heard.join('; ')}.`,
+      taxiing.length && `May take off: ${taxiing.map(name).join(', ')}.`,
+      none && !heard.length && !taxiing.length && 'None predicted to be heard.',
+      blind,
+    ].filter(Boolean).join(' '),
+  };
+}

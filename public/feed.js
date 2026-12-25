@@ -54,26 +54,40 @@ export function pacer() {
   };
 }
 
+// A page left in a hidden tab would ask all day for nobody: it stops once it has been hidden this long
+// (paused() in app.js), and asks again the moment it is shown.
+export const PAUSE_MS = 30 * 60_000;
+
 // In public the server gives the same answer for 10 to 60 s (cadence.js), and says in it for how many
 // seconds more: `left`. A poll that certainly falls before that is over does not ask, and runs on the
 // answer the page holds, as the server would have given it again: the same rows, with a larger `age`.
 // Whatever is in doubt asks, as every poll did before.
 // `held` is { answer, asked, got }: an answer as it came, and stamp() when its request started and when
-// it had come. Returns what the poll at `now` runs on, or null to ask.
+// it had come. Returns whether the poll at `now` runs on it, or has to ask.
 export const stamp = () => ({ at: Date.now(), ran: performance.now() });
 const EARLY_MS = 1500; // asks this much before the answer runs out, for a request that is slower to arrive than the last was
 const TRIP_MS = 2000; // an answer longer on its way than this: how old it is, is not known well enough to keep
 const SLIP_MS = 1000; // the two clocks this far apart: the page slept, or its clock was set
 export function again(held, now) {
   // The server fetches the weather after the first answer without it: the next one may have it.
-  if (!held?.answer.left || !held.answer.weather) return null;
+  if (!held?.answer.left || !held.answer.weather) return false;
   const { answer, asked, got } = held;
   const since = now.at - asked.at; // from the start of the request, so never later than the server's own count
-  if (got.at < asked.at || now.at < got.at) return null; // the clock was set back: any age would be wrong
-  if (since >= answer.left * 1000 - EARLY_MS || got.at - asked.at > TRIP_MS) return null;
-  if (Math.abs(since - (now.ran - asked.ran)) > SLIP_MS) return null;
-  return { ...answer, age: (answer.age ?? 0) + (now.at - got.at) / 1000 };
+  if (got.at < asked.at || now.at < got.at) return false; // the clock was set back: any age would be wrong
+  if (since >= answer.left * 1000 - EARLY_MS || got.at - asked.at > TRIP_MS) return false;
+  if (Math.abs(since - (now.ran - asked.ran)) > SLIP_MS) return false;
+  return true;
 }
+
+// How old the flight data in `held` is at `now`, in seconds: what the server said it was, and all the
+// time since it was asked for, less what the server spent getting it (`took`), which it had counted. An
+// answer slow on its way, or one that came while the tablet slept, is as old as that makes it. Of the
+// two clocks the one that went further counts: performance.now() may stop while a device sleeps, and
+// Date.now() can be set back.
+export const ageOf = ({ answer, asked }, now) => (answer.age ?? 0) + Math.max(0, Math.max(now.at - asked.at, now.ran - asked.ran) / 1000 - (answer.took ?? 0));
+// Whether the device's clock was set back between two stamps: every time the page holds is then ahead
+// of the clock, and old data would look new for as long as it was set back by.
+export const setBack = (was, now) => now.at - was.at < now.ran - was.ran - SLIP_MS;
 
 export function retryIn(seconds) {
   const s = Math.max(0, Math.ceil(seconds));
