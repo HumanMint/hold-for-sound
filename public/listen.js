@@ -210,7 +210,7 @@ function build() {
       <li class="mic"><i class="k-pitch"></i>Predicted pitch</li>
       <li class="mic"><i class="k-fit"></i>Fitted curve</li>
     </ul>
-    <ul class="tried" aria-label="Aircraft tried against the sound"></ul>
+    <details class="tried"><summary>Readings</summary><ul></ul></details>
     <p class="about"></p>
     <div class="learned">
       <p class="last"></p>
@@ -228,7 +228,7 @@ function build() {
       <button type="button" class="demo quiet"></button>
     </div>`;
   const $ = (selector) => box.querySelector(selector);
-  ui = { say: $('.say'), head: $('.head'), body: $('.body'), chart: $('.chart'), canvas: $('canvas'), learned: $('.learned'), last: $('.last'), tuning: $('.tuning'), forget: $('.forget'), ask: $('.ask'), confirm: $('.confirm'), about: $('.about'), go: $('.go'), input: $('.input'), select: $('select'), again: $('.again'), demo: $('.demo'), heardAs: $('.k-heard-as'), tried: $('.tried') };
+  ui = { say: $('.say'), head: $('.head'), body: $('.body'), chart: $('.chart'), canvas: $('canvas'), learned: $('.learned'), last: $('.last'), tuning: $('.tuning'), forget: $('.forget'), ask: $('.ask'), confirm: $('.confirm'), about: $('.about'), go: $('.go'), input: $('.input'), select: $('select'), again: $('.again'), demo: $('.demo'), heardAs: $('.k-heard-as'), tried: $('.tried'), readings: $('.tried ul') };
   ctx = ui.canvas.getContext('2d');
 
   // Listening only ever starts here, when the button is pressed: never by itself on load.
@@ -286,9 +286,10 @@ function show() {
   put(ui.heardAs, feed.learned == null ? 'Heard loudness, over background' : 'Heard loudness');
   // Which expected aircraft the engine tried against the sound, and what it made of each.
   const lines = source && !problem && !core.stale() ? triedLines(core.ear.status(), name) : [];
-  while (ui.tried.children.length > lines.length) ui.tried.lastChild.remove();
-  while (ui.tried.children.length < lines.length) ui.tried.append(document.createElement('li'));
-  lines.forEach((line, i) => put(ui.tried.children[i], line));
+  ui.tried.hidden = !source;
+  while (ui.readings.children.length > lines.length) ui.readings.lastChild.remove();
+  while (ui.readings.children.length < lines.length) ui.readings.append(document.createElement('li'));
+  lines.forEach((line, i) => put(ui.readings.children[i], line));
   const t = core.learned();
   put(ui.last, core.last ? recap(core.last) : '');
   // The slider is only compared with what was learned once the page has that in effect.
@@ -570,6 +571,15 @@ function draw() {
   pen(2, paint.ink);
   rule(xNow, 0, xNow, rail.y + rail.h + 4 * k);
 
+  // Old flight data: the forecast is left where it was, under a veil, so that it cannot pass for live.
+  // The names go on top, whole, in grey: one can stand on both sides of now.
+  if (old) {
+    c.globalAlpha = 0.72;
+    c.fillStyle = paint.panel;
+    c.fillRect(xNow + k, 0, W, rail.y + rail.h);
+    c.globalAlpha = 1;
+  }
+
   // Names, each on a pole standing on the loudest moment of its aircraft's pass.
   const flags = shapes
     .filter((s) => (s.loud && s.peaked) || s.chosen || tones.has(s.plane.hex))
@@ -587,7 +597,7 @@ function draw() {
   for (const f of flags) {
     if (!f.s || !rowOf.has(f.hex)) continue;
     const y = pitch.y + rowOf.get(f.hex) * row + row / 2 + 2 * k;
-    const colour = f.s.chosen ? paint.accent : paint.ink;
+    const colour = f.s.chosen ? paint.accent : old ? paint['ink-2'] : paint.ink;
     c.globalAlpha = f.s.chosen ? 1 : 0.4;
     pen(1, colour);
     rule(crisp(f.s.x), y + row / 2, crisp(f.s.x), Math.max(f.s.y, level.y));
@@ -596,14 +606,7 @@ function draw() {
     view.hits.push({ hex: f.hex, x0: f.x - 8 * k, x1: f.x + f.w + 8 * k, y0: y - row / 2 - 4 * k, y1: y + row / 2 + 4 * k });
   }
 
-  // Old flight data: the forecast is left where it was, under a veil, so that it cannot pass for live.
-  if (old) {
-    c.globalAlpha = 0.72;
-    c.fillStyle = paint.panel;
-    c.fillRect(xNow + k, 0, W, rail.y + rail.h);
-    c.globalAlpha = 1;
-    write(feed.dataAt === 0 ? 'No flight data for this location yet.' : `No flight data since ${new Date(feed.dataAt ?? feed.at).toLocaleTimeString('en-GB')}`, xNow + 8 * k, levelY(20, level) - row / 2 - k, paint.ink, 700);
-  }
+  if (old) write(feed.dataAt === 0 ? 'No flight data for this location yet.' : `No flight data since ${new Date(feed.dataAt ?? feed.at).toLocaleTimeString('en-GB')}`, xNow + 8 * k, levelY(20, level) - row / 2 - k, paint.ink, 700);
 
   // The spectrogram's own labels go over anything that has slid under them.
   if (view.tape) {

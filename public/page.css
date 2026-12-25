@@ -394,8 +394,9 @@ footer p { max-width: 72ch; }
   #map, .traffic { height: auto; }
   .traffic { border-bottom: 1px solid var(--line); } /* the list ends at this edge, and scrolls under it when it is long */
   /* The timeline's chart may be this short, and what follows it starts below the screen's edge. While
-     it is listening, what it hears is its heading, and here that is a headline and one line. */
-  #listen { --chart: 11rem; --below: var(--foot); --heading: none; --say-lines: 1; }
+     it is listening, what it hears is its heading, and here that is a headline, ruled off level with
+     the h2 of the list beside it, and one line. */
+  #listen { --chart: 11rem; --below: var(--foot); --heading: none; --say-lines: 1; --title: calc(var(--text-m) * 1.5 + 0.375rem + 2px); --rule: 2px; }
 }
 
 /* Upright: the status across the top, the map beside the list, and the timeline across the bottom,
