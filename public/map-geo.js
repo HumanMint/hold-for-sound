@@ -162,8 +162,9 @@ export function clocks(age, reduced, cap) {
 
 // Whether the map needs animation frames: only while something on it moves. Aircraft move along their
 // predicted paths (`tracks` of them) while the data is `fresh`, and a correction eases in for `ms`
-// after `eased`, the time the latest one began. With reduced motion nothing moves.
-export const moving = ({ reduced, fresh, tracks, eased, now, ms }) => !reduced && fresh && (tracks > 0 || now - eased < ms);
+// after `eased`, the time the latest one began. With reduced motion, or with the map scrolled out of
+// sight (`onScreen` false), nothing moves.
+export const moving = ({ onScreen, reduced, fresh, tracks, eased, now, ms }) => onScreen && !reduced && fresh && (tracks > 0 || now - eased < ms);
 
 // Where to draw something that may be outside the box: itself, or the point on the box's inner edge
 // that lies in its direction from the centre, with `off` set.
