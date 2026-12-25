@@ -20,7 +20,7 @@ import { createLog, read, body } from './log.js';
 import { activity } from './activity.js';
 import { consent } from './consent.js';
 import { retryAfter } from './public/feed.js';
-import { cadence, FAST_S, TAXIED_S } from './cadence.js';
+import { cadence, FAST_S, NEAR_KM, TAXIED_S } from './cadence.js';
 import { check, limits, webhook, dispatch, MAX_BODY, UNCHECKED } from './contact.js';
 
 const PORT = process.env.PORT || 8787;
@@ -260,11 +260,12 @@ async function fetchAircraft(lat, lon) {
   throw error ?? flightLimited();
 }
 
-// Several people may be watching different addresses. Each address costs one upstream request per 4 s,
-// and all of them share one line to the feeds, so a public link can't be used to hammer a free service.
-// In public, where the page smooths between updates, it is one per 10 s while anything in the last
-// answer may matter soon, and one a minute while the sky is quiet (cadence.js): the server decides, so
-// no page can spend the day's budget faster. The line also keeps under adsb.lol's 20 requests in 30 s.
+// Several people may be watching different addresses. Each address costs one upstream request per 4 s
+// (those within NEAR_KM of it cost no more: answering(), below), and all of them share one line to the
+// feeds, so a public link can't be used to hammer a free service. In public, where the page smooths
+// between updates, it is one per 10 s while anything in the last answer may matter soon, and one a
+// minute while the sky is quiet (cadence.js): the server decides, so no page can spend the day's budget
+// faster. The line also keeps under adsb.lol's 20 requests in 30 s.
 const FRESH_MS = PUBLIC_HOST ? FAST_S * 1000 : 4000;
 const meteoLine = queue(1100);
 const weather = weatherCache(meteoLine, getJson);
@@ -296,9 +297,26 @@ function replayed() {
   return { source: 'a recording', now: t - (at - frame.at), ac: frame.ac };
 }
 
+// The place in `recent` that answers for this one: itself, or else the nearest within NEAR_KM, its answer
+// run out or not. Two devices on one set often round to different places, and would spend two requests
+// for one sky. Of two as near, always the same one, so that a page between them never keeps both going.
+// shortcut: places either side of the 180° meridian never match, and spend a request each as before.
+function answering(lat, lon) {
+  let best = `${lat},${lon}`;
+  if (recent.has(best)) return best;
+  let least = NEAR_KM;
+  for (const key of recent.keys()) {
+    const [a, b] = key.split(',');
+    const km = 111.195 * Math.hypot(a - lat, (b - lon) * Math.cos((lat * Math.PI) / 180));
+    if (km < least || (km === least && key < best)) [best, least] = [key, km];
+  }
+  return best;
+}
+
 function aircraft(lat, lon) {
   if (replay) return replayed();
-  const key = `${lat},${lon}`;
+  const key = answering(lat, lon);
+  [lat, lon] = key.split(',');
   let hit = recent.get(key);
   if (!hit || Date.now() - hit.at > hit.fresh) {
     recent.delete(key);
@@ -312,7 +330,9 @@ function aircraft(lat, lon) {
         kept.was = cadence(data.ac, { lat: +lat, lon: +lon }, Date.now(), kept.was, runways);
         kept.fresh = kept.was.every * 1000;
       }
-      return { ...data, every: kept.fresh / 1000 }; // the page trusts a longer-kept answer longer (status.js)
+      // `dst` and `dir` are measured from the place asked about, which may be somebody else's: not passed on.
+      const ac = data.ac.map(({ dst, dir, ...row }) => row);
+      return { ...data, ac, every: kept.fresh / 1000 }; // the page trusts a longer-kept answer longer (status.js)
     });
     recent.set(key, hit = kept);
   }
