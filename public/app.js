@@ -701,7 +701,7 @@ async function watch(mine, crew) {
       forget();
       send('hfs:select', { hex: null });
     }
-    rework(); // a crew link can change the settings and not the set
+    rework(); // at once: a crew link can change the settings and not the set
     poll();
   } catch (err) {
     if (ticket !== watching) return;

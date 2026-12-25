@@ -96,7 +96,7 @@ export async function open(t, { saved, answer }) {
   await import(`../../public/app.js?page=${++opened}`);
   await settle();
   const page = {
-    $, doc, form, asked, events, store, settle,
+    $, doc, win, form, asked, events, store, settle,
     now: () => Date.now(),
     // `seconds` go by, one at a time, with what each of them starts finished before the next.
     async tick(seconds) {
