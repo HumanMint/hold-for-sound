@@ -54,7 +54,7 @@ The microphone choices keep separate learned observations: Outdoors, Indoors (wi
 - On a runway, or on its centreline up to 200 m before its end: it accelerates, lifts off and climbs straight out. At 10 knots or more and speeding up, it is taken to be rolling.
 - Stopped at a holding point beside a runway end: treated like a taxiing aircraft, which may take off. For taxi guesses on a runway with no observed use, fresh 10 m wind of at least 3 m/s excludes an end with at least 2 m/s of tailwind. Observed runway use and an aircraft already lined up or rolling take priority. Calm, crosswind, missing or stale weather leaves the guess unchanged. These wind cutoffs are uncalibrated guesses (`shortcut:`); the advisory for unseen departures still covers both ends.
 - On final approach: it follows the centreline down, touches down and rolls out, quieter as it slows.
-- After landing, still fast on the runway: the rest of its rollout.
+- After landing, still fast on the runway: the rest of its rollout. A landing the page did not see on approach is known by its falling speed, or by a rate of descent the feed still gives; until one of those shows, it is warned of as a takeoff.
 - A helicopter: judged by its last minute of flight, with a widening spread of headings, low over a runway too.
 - Anything else: it keeps its speed, heading and climb.
 - An aircraft the feed loses is carried on from its last position for up to 2 minutes, shown as an estimate. One lost while lined up on a runway, whether the feed drops it or goes on listing an old position, can go at any moment: for those 2 minutes the page says it cannot tell, never Clear.
