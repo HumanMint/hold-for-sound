@@ -50,11 +50,11 @@
      Where the box has a height of its own, the part taken off it is the room the words underneath
      need: one line of --text-l and three (stacked) or two (in a row) of --text-m. A row is also kept
      under a sixth of the screen's height, so a short, wide window is not all banner. */
-  /* The floor is a size, not a minimum the box can be pushed past: at large text on a narrow phone
-     5.5rem is wider than the screen, so the box's width wins over it. */
-  --text-count: min(clamp(5.5rem, min(39cqi, 72cqh - 5rem), 12rem), 39cqi);
+  /* The floors are for large text, and leave the words their lines. The box's width wins over them:
+     4rem can be wider than a narrow phone has room for. */
+  --text-count: min(clamp(4rem, min(39cqi, 72cqh - 5rem), 12rem), 39cqi);
   --text-word: calc(var(--text-count) * 0.47);
-  --text-row: clamp(4.5rem, min(12.5cqi, 100cqh - 5.5rem, 17svh), 9rem);
+  --text-row: clamp(3.5rem, min(12.5cqi, 100cqh - 5.5rem, 17svh), 9rem);
   /* A phone's row: "Heads up 0:00", the widest it has to hold, is 6.8 em with its mark and gap. */
   --text-line: 14.5cqi;
 

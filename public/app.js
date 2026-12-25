@@ -309,7 +309,7 @@ async function poll() {
     feedError = '';
     pace.worked();
     sendUpdate({ at: now, dataAt: lastData, staleMs: staleAfter(every), site, env: form.env.value, floor: +form.floor.value, trim: tuned.trim, learned: tuned.floor, aircraft: data.ac, tracks, windows, taxiing, weather });
-    $('feed').textContent = `${data.ac.length} aircraft within 30 nm from ${data.source}, at ${clock(lastData)}`;
+    $('feed').textContent = `${clock(lastData)} · ${data.ac.length} aircraft within 30 nm from ${data.source}`; // the time first: a narrow screen cuts the end
   } catch (e) {
     if (site !== place) return;
     held = null;
@@ -317,7 +317,6 @@ async function poll() {
     clearWeather();
     pace.failed(e.retryAfter, Date.now());
     feedError = e.name === 'FeedError' ? e.message : 'Unable to reach flight data. Retrying automatically.';
-    $('feed').textContent = feedError;
   }
   render();
 }
@@ -460,12 +459,14 @@ function render() {
     told = JSON.stringify(said);
     send('hfs:status', said);
   }
+  // The countdown goes first, where a narrow screen never cuts it, and says that it retries by itself.
+  const retry = pace.retryAt > now ? `Retry in ${retryIn((pace.retryAt - now) / 1000)}. ` : '';
+  const failure = retry + (retry ? feedError.replace(' Retrying automatically.', '') : feedError);
+  if (feedError) put($('feed'), failure);
   if (!state) {
     const waiting = !lastData && !feedError;
     // The request can work while the feed itself has fallen behind: that is not this device's fault.
-    const retry = pace.retryAt > now ? ` Retry in ${retryIn((pace.retryAt - now) / 1000)}.` : '';
-    const why = (feedError || 'The feed is running behind.') + retry;
-    if (feedError) $('feed').textContent = why;
+    const why = feedError ? failure : 'The feed is running behind.';
     show(
       '',
       waiting ? 'Waiting' : 'No data',
