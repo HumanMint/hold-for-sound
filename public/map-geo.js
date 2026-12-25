@@ -178,6 +178,11 @@ export function edge(p, w, h, inset) {
 // Whether two boxes ({ x, y, w, h }) share any area.
 export const overlaps = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 
+// Which of a word's possible `boxes`, best first, is clear of the `busy` ones: the one it was at before
+// (`was`) for as long as that stays clear, so that it moves once out of an aircraft's way and not back
+// and forth. -1 when none is.
+export const clearSpot = (boxes, busy, was) => [was, ...boxes.keys()].find((i) => boxes[i] && !busy.some((b) => overlaps(b, boxes[i]))) ?? -1;
+
 // Picks the aircraft under a click or tap: a label's box first, otherwise the nearest mark within
 // `reach` pixels (22 gives a 44 px touch target). `marks` are { hex, x, y, box?, loud? }; a `loud` one
 // (it will be heard) counts as 10 px nearer, so it isn't lost among the aircraft parked around it.

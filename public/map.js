@@ -3,7 +3,7 @@
 import { windReadout } from './map-wind.js';
 import { CLASS_NAME, located, local } from './predict.js';
 import { STALE_MS, SOON_MS } from './status.js'; // when the page stops trusting its data, and when "clear" becomes "heads up"
-import { metresPerPixel, zoomFor, tiles, toScreen, sample, edge, overlaps, hit, place, labelSides, ringStep, compass, CUT_M, easeOut, morph, heardOn, heardNow, clocks, moving, trustLeftS } from './map-geo.js';
+import { metresPerPixel, zoomFor, tiles, toScreen, sample, edge, clearSpot, hit, place, labelSides, ringStep, compass, CUT_M, easeOut, morph, heardOn, heardNow, clocks, moving, trustLeftS } from './map-geo.js';
 
 // Free, keyless basemap, fetched by the browser. OpenStreetMap's tile policy asks for a visible credit,
 // the browser's own caching and Referer, and only the tiles being looked at. This map never pans, so
@@ -39,6 +39,7 @@ const [zoomIn, zoomOut] = root.querySelectorAll('.map-zoom button');
 if (TILES) Object.assign($('.map-credit'), { href: TILES.about, textContent: TILES.credit });
 
 const send = (name, detail) => document.dispatchEvent(new CustomEvent(name, { detail }));
+const around = (p, r) => ({ x: p.x - r, y: p.y - r, w: 2 * r, h: 2 * r });
 const mmss = (ms) => {
   const s = Math.max(0, Math.round(ms / 1000));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
@@ -63,6 +64,7 @@ const slip = new Map(); // hex -> { x, y, at }: how far the latest update moved 
 const reshape = new Map(); // hex -> { from, shift, at, ease }: the path drawn before the latest update, and how far behind it is
 const trails = new Map(); // hex -> its reported positions over the last minute (none are added while it is lost)
 const sides = new Map(); // hex -> the side of the aircraft its label was last on
+const placed = new Map(); // "Set" or an airport -> which of its places its name was last at
 try {
   if (localStorage.getItem('hfs-map-unit') === 'knots') windUnit = 'knots';
   step = Math.max(STEPS[0], Math.min(STEPS[1], +localStorage.getItem('hfs-map') || 0));
@@ -229,7 +231,12 @@ function draw() {
   const size = 1 + Math.min(0, step) * 0.1; // aircraft are drawn a little smaller on the wider views
   // A few words beside a point on a path. They are kept until everything else is drawn, then put on
   // whichever side is free, the one away from the set first. `across` is the direction across the path.
-  const notes = []; // { string, colour, spots: [{ x, y, align }] }
+  const notes = []; // { string, colour, spots: [{ x, y, align }], key }
+  const boxOf = (font, string, s) => {
+    ctx.font = font;
+    const width = ctx.measureText(string).width;
+    return { x: s.x - (s.align === 'left' ? 0 : s.align === 'right' ? width : width / 2), y: s.y - theme.em / 2, w: width, h: theme.em };
+  };
   const beside = (string, colour, p, heading, gap) => {
     const across = { x: Math.cos(heading), y: Math.sin(heading) };
     const away = (p.x - centre.x) * across.x + (p.y - centre.y) * across.y < 0 ? -1 : 1;
@@ -246,7 +253,7 @@ function draw() {
   for (let r = ring; r / mpp < Math.hypot(w, h) / 2; r += ring) ctx.stroke(circle(centre.x, centre.y, r / mpp));
   ctx.globalAlpha = 1;
 
-  // Runways, with each airport named once.
+  // Runways, with each airport named once, under them or over them.
   const fields = new Map();
   ctx.lineCap = 'butt';
   for (const rw of site.runways ?? []) {
@@ -263,13 +270,12 @@ function draw() {
   }
   for (const [airport, f] of fields) {
     if (f.length < 24) continue; // too small on screen to be worth a name
-    const onSet = (y) => Math.abs(f.x / f.n - centre.x) < 40 && Math.abs(y - centre.y - 10) < 30;
-    const y = [f.low + theme.em * 0.8, f.top - theme.em * 0.8].find((y) => !onSet(y));
-    if (y != null) text(airport, f.x / f.n, y, theme['ink-2'], small);
+    notes.push({ string: airport, colour: theme['ink-2'], key: airport, spots: [f.low + theme.em * 0.8, f.top - theme.em * 0.8].map((y) => ({ x: f.x / f.n, y, align: 'center' })) });
   }
 
   // Everything in range as a quiet mark; the ones to be heard, and the selected one, are kept for later.
   const loud = [];
+  const flying = []; // the boxes of the quiet ones in the air, for the names to keep off
   for (const c of craft) {
     const m = position(c, t, now);
     drawn.set(c.hex, m);
@@ -285,7 +291,10 @@ function draw() {
     if (c.ground) {
       ctx.fillStyle = theme['ink-2'];
       ctx.fill(circle(p.x, p.y, 1.75));
-    } else glyph(p, m.heading, c.ac.category, 0.68 * size, theme['ink-2'], stale || c.lost);
+    } else {
+      glyph(p, m.heading, c.ac.category, 0.68 * size, theme['ink-2'], stale || c.lost);
+      flying.push(around(p, 9));
+    }
     ctx.globalAlpha = 1;
   }
   loud.sort((a, b) => rank(b.s) - rank(a.s) || (b.c.win?.start ?? 0) - (a.c.win?.start ?? 0)); // soonest drawn last, on top
@@ -387,12 +396,11 @@ function draw() {
   else if (worst === 'soon') [[0, -6], [5.5, 4], [-5.5, 4]].forEach(([x, y]) => ctx.lineTo(centre.x + x, centre.y + y));
   else if (worst) ctx.arc(centre.x, centre.y, 5, 0, 2 * Math.PI);
   ctx.fill(); // nothing inside the ring when the data is old
-  text('Set', centre.x, centre.y + 13 + theme.em * 0.75, theme.ink, face(700, 0.87));
 
   // The aircraft that matter, each with a label: its name, and when it is heard.
   const tagFont = face(500, 1);
   const whenFont = face(700, 1, 'font-num');
-  const gap = 17; // from an aircraft to its label
+  const gap = 20; // from an aircraft to its label: clear of the largest one, and of the ring round a selected one
   const arrow = (x, y, toward, length, colour, rim) => {
     ctx.save();
     ctx.translate(x, y);
@@ -442,8 +450,19 @@ function draw() {
   };
   // Labels keep clear of the controls and words laid over the map, of the set, and of each other's aircraft.
   const taken = ['.map-wind', '.map-zoom', '.map-notice', '.map-caption', '.map-credit'].map((selector) => inFrame($(selector)));
-  taken.push({ x: centre.x - 16, y: centre.y - 13, w: 32, h: 26 + theme.em * 1.5 });
-  for (const l of labels) if (!l.e.off) taken.push({ x: l.e.x - 12, y: l.e.y - 12, w: 24, h: 24 });
+  for (const l of labels) if (!l.e.off) taken.push(around(l.e, 15));
+  taken.push(around(centre, 13));
+  // The set's name goes on whichever side of its ring has no aircraft: under it first. The labels then keep clear of it.
+  const named = face(700, 0.87);
+  const by = 13 + theme.em * 0.75;
+  const places = [{ x: centre.x, y: centre.y + by, align: 'center' }, { x: centre.x, y: centre.y - by, align: 'center' }, { x: centre.x + 18, y: centre.y, align: 'left' }, { x: centre.x - 18, y: centre.y, align: 'right' }];
+  const setBoxes = places.map((s) => boxOf(named, 'Set', s));
+  const side = clearSpot(setBoxes, [...taken.slice(0, -1), ...flying], placed.get('Set'));
+  if (side >= 0) {
+    placed.set('Set', side);
+    taken.push(setBoxes[side]);
+    text('Set', places[side].x, places[side].y, theme.ink, named, places[side].align);
+  }
   const boxes = place(labels, w, h, taken, gap);
 
   labels.reverse(); // the soonest, and the selected one, are drawn last and so on top
@@ -491,17 +510,16 @@ function draw() {
     if (!box.short) ctx.fillText(l.when, box.x + box.w - 7 - (l.e.off && !arrowLeft ? 15 : 0), box.y + box.h / 2 + 0.5);
   }
 
-  // The words beside paths, then the names of the rings, each only where nothing else is.
+  // The names of the airports, the words beside paths, then the names of the rings, each only where nothing else is.
   for (let r = ring; r / mpp < h / 2 - 12; r += ring) notes.push({ string: `${r / 1000} km`, colour: theme['ink-2'], spots: [{ x: centre.x, y: centre.y - r / mpp, align: 'center' }] });
-  const busy = [...taken, ...boxes.values()];
-  ctx.font = small;
+  const busy = [...taken, ...boxes.values(), ...flying];
   for (const note of notes) {
-    const width = ctx.measureText(note.string).width;
-    const boxAt = (s) => ({ x: s.x - (s.align === 'left' ? 0 : s.align === 'right' ? width : width / 2), y: s.y - theme.em / 2, w: width, h: theme.em });
-    const spot = note.spots.find((s) => !busy.some((box) => overlaps(box, boxAt(s))));
-    if (!spot) continue;
-    busy.push(boxAt(spot));
-    text(note.string, spot.x, spot.y, note.colour, small, spot.align);
+    const boxesOf = note.spots.map((s) => boxOf(small, note.string, s));
+    const i = clearSpot(boxesOf, busy, placed.get(note.key));
+    if (i < 0) continue;
+    if (note.key) placed.set(note.key, i);
+    busy.push(boxesOf[i]);
+    text(note.string, note.spots[i].x, note.spots[i].y, note.colour, small, note.spots[i].align);
   }
 }
 
@@ -641,7 +659,7 @@ document.addEventListener('hfs:update', (e) => {
   const now = Date.now();
   const moved = !last || next.site.lat !== last.site.lat || next.site.lon !== last.site.lon;
   const refit = moved || !view.w || next.env !== last.env; // a new place, or walls that change how far matters
-  if (moved) for (const map of [drawn, slip, reshape, trails, sides]) map.clear();
+  if (moved) for (const map of [drawn, slip, reshape, trails, sides, placed]) map.clear();
   const before = new Map(craft.map((c) => [c.hex, c.track]));
   const shift = last && (next.at - last.at) / 1000; // how far the paths' clock moved on
   last = next;
