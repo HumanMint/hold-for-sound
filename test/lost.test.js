@@ -363,4 +363,7 @@ test('a jet lost on its rollout has landed for as long as its row is kept', () =
   assert.deepEqual(tracks.map((w) => [w.phase, w.rollout]), [['landing on', true]]);
   for (let s = 5; s < CAP_S + UNSURE_S; s += 5) assert.deepEqual(poll(s, []).windows.filter((w) => w.phase !== 'landing on'), [], `${s} s in`);
   assert.equal(known.size, 0);
+  // The same while the feed goes on listing the old position.
+  const row = { hex: 'land01', category: 'A3', alt_baro: 'ground', lat: 34, lon: lon(-4000), gs: 40, track: 90 };
+  for (let s = 0; s < CAP_S + UNSURE_S; s += 5) assert.deepEqual(poll(s, s <= 80 ? [{ ...row, seen_pos: Math.max(0, s - 20) }] : []).windows.filter((w) => w.phase === 'taking off from'), [], `${s} s in, listed`);
 });
