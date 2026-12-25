@@ -33,7 +33,6 @@ const put = (el, text) => {
 let site = null; // { name, lat, lon, elevM, runways }
 let windows = []; // predicted audible windows, start/end in epoch ms
 let lastData = 0; // epoch ms the newest flight data describes: the last good poll, less the feed's own delay
-let polledAt = 0; // epoch ms of the last good poll, which can be of an answer the page already had
 let every = 0; // seconds the server keeps this answer: 10 in public, a minute while the sky is quiet (cadence.js)
 let held = null; // the newest answer, and when it was asked for and came: polls run on it until the server has another (feed.js)
 let feedError = ''; // the error from the last poll, or '' if it worked
@@ -302,7 +301,6 @@ async function poll() {
       .map((ac) => ifDeparts(ac, site, opts(ac), inUse))
       .filter(Boolean);
     lastData = now - age * 1000;
-    polledAt = now;
     feedError = '';
     pace.worked();
     sendUpdate({ at: now, dataAt: lastData, staleMs: staleAfter(every), site, env: form.env.value, floor: +form.floor.value, trim: tuned.trim, learned: tuned.floor, aircraft: data.ac, tracks, windows, taxiing, weather });
@@ -450,7 +448,7 @@ function render() {
   placeBar();
   const now = Date.now();
   const audible = notHeard(windows, audibility, now);
-  shown = steady(status(audible, now, lastData, staleAfter(every)), now, shown, polledAt);
+  shown = steady(status(audible, now, lastData, staleAfter(every)), now, shown, lastData);
   const { state, until, current, next, checking, early, unsure, notHeard: quiet } = shown;
   const said = { state, until: until ?? null, checking: !!checking, early: !!early, unsure: unsure?.hex ?? null, notHeard: quiet?.hex ?? null };
   if (JSON.stringify(said) !== told) {
@@ -648,7 +646,7 @@ async function watch(mine, crew) {
     if (moved) {
       weather = null;
       untune();
-      lastData = polledAt = listedAt = every = 0;
+      lastData = listedAt = every = 0;
       shown = null;
       holding = false;
       windows = [];
