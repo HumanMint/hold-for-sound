@@ -118,9 +118,12 @@ const TYPES = { html: 'text/html', js: 'text/javascript', css: 'text/css', svg: 
 // its delay has passed, in every mode, and the other is asked meanwhile. adsb.lol's budget pauses only
 // adsb.lol. adsb.lol's pause is saved with its budget.
 // shortcut: adsb.fi's pause is kept in memory only, so a restart asks it again.
+// One that keeps failing any other way is paused too, until `down` (failed(), below): never saved, and
+// kept apart from `until`, which is the provider's own word or the budget's.
+const working = { failures: 0, failedAt: 0, down: 0 };
 const FEEDS = [
-  { url: (lat, lon) => `https://api.adsb.lol/v2/point/${lat}/${lon}/${RADIUS_NM}`, until: 0, quota: false, backoff: 60 },
-  { url: (lat, lon) => `https://opendata.adsb.fi/api/v3/lat/${lat}/lon/${lon}/dist/${RADIUS_NM}`, until: 0, quota: false, backoff: 60 },
+  { url: (lat, lon) => `https://api.adsb.lol/v2/point/${lat}/${lon}/${RADIUS_NM}`, until: 0, quota: false, backoff: 60, ...working },
+  { url: (lat, lon) => `https://opendata.adsb.fi/api/v3/lat/${lat}/lon/${lon}/dist/${RADIUS_NM}`, until: 0, quota: false, backoff: 60, ...working },
 ];
 const LOL = FEEDS[0];
 const USED = PUBLIC_HOST ? [LOL] : FEEDS;
@@ -145,13 +148,24 @@ async function getJson(url) {
 }
 
 // A feed's `backoff` is in seconds: repeated throttles back off to at most 15 minutes, or the provider's
-// longer delay. Every feed in use paused: the answer counts down to the first to come back.
-const flightLimited = () => {
-  const next = USED.reduce((a, b) => (b.until < a.until ? b : a));
-  return Object.assign(new Error('Flight-data service is busy.'), {
-    status: 429, code: next.quota ? 'flight_quota' : undefined, retryAfter: Math.max(1, Math.ceil((next.until - Date.now()) / 1000)),
-  });
+// longer delay. Every feed in use paused: the answer counts down to the first to come back, and says
+// why that one is paused: busy or out of quota (429), or failing (503).
+const pausedUntil = (feed) => Math.max(feed.until, feed.down);
+const flightPaused = () => {
+  const next = USED.reduce((a, b) => (pausedUntil(b) < pausedUntil(a) ? b : a));
+  const retryAfter = Math.max(1, Math.ceil((pausedUntil(next) - Date.now()) / 1000));
+  if (next.down > next.until) return Object.assign(new Error('Flight-data service is unavailable.'), { status: 503, retryAfter });
+  return Object.assign(new Error('Flight-data service is busy.'), { status: 429, code: next.quota ? 'flight_quota' : undefined, retryAfter });
 };
+// A provider that is down must not cost the day's budget: from the third failure in a row it is paused
+// for 20 s, then 40, then 60 at most, so its return is seen within about a minute. Failures within 10 s of
+// the last one counted are the same one, however many places are watched: a blip under 20 s pauses nothing.
+function failed(feed, now = Date.now()) {
+  if (now - feed.failedAt < FAST_S * 1000) return;
+  if (now - feed.failedAt > 5 * MIN) feed.failures = 0; // nobody asked meanwhile: not in a row
+  feed.failedAt = now;
+  if (++feed.failures > 2) feed.down = now + Math.min(20 * 2 ** (feed.failures - 3), 60) * 1000;
+}
 // adsb.lol's free allowance is spent by this whole server, key or no key (a key can be revoked for
 // repeated 429s). Requests are counted over the last day, 7 days and 30 days, and it
 // pauses, as for an exhausted quota, before any limit is reached.
@@ -238,26 +252,30 @@ async function fetchAircraft(lat, lon) {
   // This runs inside the queue: jobs already waiting must also respect a new provider pause.
   let error;
   for (const feed of USED) {
-    if (Date.now() < feed.until) continue;
+    if (Date.now() < pausedUntil(feed)) continue;
     try {
       if (feed === LOL && !spend()) continue;
       const url = feed.url(lat, lon);
       const data = await getJson(url);
       if (!Array.isArray(data?.ac)) throw new Error('Invalid flight-data response.');
       const { ac, now } = data;
-      feed.backoff = 60;
+      Object.assign(feed, { backoff: 60 }, working);
       return { source: new URL(url).host, now, ac }; // now: when the feed took this snapshot, epoch ms
     } catch (e) {
       if (e.status === 429) {
         feed.quota = !!e.quota;
         feed.until = Date.now() + Math.max(feed.backoff, e.retryAfter) * 1000;
         feed.backoff = Math.min(feed.backoff * 2, 900);
+        Object.assign(feed, working); // it answers
         if (feed === LOL) save();
-      } else error = e;
+      } else {
+        error = e;
+        if (!e.status) failed(feed); // a status is spend()'s: the provider was not asked
+      }
     }
   }
   // Every feed in use is paused, and none failed otherwise.
-  throw error ?? flightLimited();
+  throw error ?? flightPaused();
 }
 
 // Several people may be watching different addresses. Each address costs one upstream request per 4 s,
