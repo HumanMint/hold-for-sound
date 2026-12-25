@@ -383,7 +383,7 @@ function list(el, items, now) {
 function pick(li) {
   const on = li.dataset.hex === selected;
   li.classList.toggle('selected', on);
-  li.firstElementChild.setAttribute('aria-pressed', on);
+  li.firstElementChild.setAttribute('aria-expanded', on);
 }
 
 // The feed's own row for each aircraft, for the details of an opened row. One the feed has lost is

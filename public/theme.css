@@ -17,6 +17,7 @@
   --bg: #eceeec; /* page */
   --panel: #ffffff; /* raised areas: map, timeline, cards */
   --line: #b4bab5; /* hairlines and quiet shapes */
+  --edge: #757e79; /* the borders of controls: at least 3:1 on --bg and --panel */
   --ink: #14181a; /* text */
   --ink-2: #4a5257; /* secondary text */
   --accent: #1d56c2; /* the selected aircraft, links, focus */
@@ -66,6 +67,7 @@
     --bg: #111314;
     --panel: #1a1d1f;
     --line: #3a4045;
+    --edge: #707a80;
     --ink: #e6e9e7;
     --ink-2: #a2abb0;
     --accent: #7db2ff;
