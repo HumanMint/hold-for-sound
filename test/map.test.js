@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ENVIRONMENTS, predict } from '../public/predict.js';
-import { metresPerPixel, zoomFor, tiles, toScreen, sample, heard, edge, hit, place, labelSides, ringStep, compass, easeOut, morph, heardOn, heardNow, clocks, moving, trustLeftS } from '../public/map-geo.js';
+import { metresPerPixel, zoomFor, tiles, toScreen, sample, heard, edge, hit, place, labelSides, ringStep, compass, clearSpot, easeOut, morph, heardOn, heardNow, clocks, moving, trustLeftS } from '../public/map-geo.js';
 import { staleAfter } from '../public/status.js';
 
 const near = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg ?? ''} expected ${b} ± ${tol}, got ${a}`);
@@ -244,6 +244,16 @@ test('labels avoid each other, the edges and reserved boxes', () => {
   const cornered = place([label('a', 200, 150)], 400, 300, hemmed).get('a');
   assert.equal(cornered.side, 4, 'up and to the right');
   assert.ok(!hemmed.some((b) => overlap(b, cornered)));
+});
+
+test('a name moves out of the way of an aircraft, and stays where it went', () => {
+  const box = (x) => ({ x, y: 0, w: 30, h: 15 });
+  const at = [box(0), box(100), box(200)];
+  assert.equal(clearSpot(at, []), 0, 'its first place');
+  assert.equal(clearSpot(at, [box(10)], 0), 1, 'covered: the next one that is clear');
+  assert.equal(clearSpot(at, [], 1), 1, 'and it stays there once the first is clear again');
+  assert.equal(clearSpot(at, [box(110)], 1), 0);
+  assert.equal(clearSpot(at, at, 1), -1, 'nowhere is clear: it is left out');
 });
 
 test('a label keeps off the path ahead of its aircraft', () => {
