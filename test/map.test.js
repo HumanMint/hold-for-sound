@@ -170,13 +170,14 @@ test('reduced motion stops where things are drawn, never when they are heard', (
 });
 
 test('the map only asks for frames while something on it moves', () => {
-  const at = { reduced: false, fresh: true, tracks: 0, eased: -Infinity, now: 10_000, ms: 1500 };
+  const at = { onScreen: true, reduced: false, fresh: true, tracks: 0, eased: -Infinity, now: 10_000, ms: 1500 };
   assert.equal(moving(at), false, 'an empty map, or only parked aircraft, sits still');
   assert.equal(moving({ ...at, tracks: 2 }), true, 'aircraft flying their paths');
   assert.equal(moving({ ...at, eased: 9000 }), true, 'a correction easing in');
   assert.equal(moving({ ...at, eased: 8000 }), false, 'and once it has');
   assert.equal(moving({ ...at, tracks: 2, fresh: false }), false, 'old data does not move');
   assert.equal(moving({ ...at, tracks: 2, reduced: true }), false, 'nor does anything with reduced motion');
+  assert.equal(moving({ ...at, tracks: 2, onScreen: false }), false, 'nor with the map scrolled out of sight');
 });
 
 test('easing is quick to start and lands gently', () => {

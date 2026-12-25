@@ -16,7 +16,7 @@ import { createHash } from 'node:crypto';
 import { gate, SCRIPTS } from './access.js';
 import { traffic, client, direct, network } from './stats.js';
 import { snapshot, merge } from './receiver.js';
-import { createLog, read, body } from './log.js';
+import { createLog, read, body, thin, PAGE_FIELDS } from './log.js';
 import { activity } from './activity.js';
 import { consent } from './consent.js';
 import { retryAfter } from './public/feed.js';
@@ -102,15 +102,23 @@ setInterval(() => {
 // under r/<release>/, which is stripped here: a new release is a new address for every file they load,
 // so no browser can run a copy cached from an earlier one. The release is a hash of public/, worked out
 // at start in public mode and on each page otherwise, so nobody has to remember to change it.
+// In public mode browsers keep the current release's files for a year, so what is served is what was
+// hashed: public/ is read once, at start, and a file replaced on disk waits for the restart.
 const RELEASE_DIR = new URL('public/', import.meta.url);
-function releaseOf() {
+function releaseOf(files) {
   const hash = createHash('sha256');
   for (const name of readdirSync(RELEASE_DIR, { recursive: true }).map(String).sort()) {
-    try { hash.update(name).update(readFileSync(new URL(name, RELEASE_DIR))); } catch {} // a folder
+    try {
+      hash.update(name);
+      const body = readFileSync(new URL(name, RELEASE_DIR));
+      hash.update(body);
+      files?.set(name, body);
+    } catch {} // a folder
   }
   return hash.digest('hex').slice(0, 12);
 }
-const RELEASE = PUBLIC_HOST && releaseOf();
+const FILES = new Map(); // public mode only: each file's name and bytes
+const RELEASE = PUBLIC_HOST && releaseOf(FILES);
 const TYPES = { html: 'text/html', js: 'text/javascript', css: 'text/css', svg: 'image/svg+xml', png: 'image/png', woff2: 'font/woff2', json: 'application/json' };
 
 // Both feeds are free, need no key, and return the same readsb JSON. The second is the fallback, and
@@ -118,9 +126,12 @@ const TYPES = { html: 'text/html', js: 'text/javascript', css: 'text/css', svg: 
 // its delay has passed, in every mode, and the other is asked meanwhile. adsb.lol's budget pauses only
 // adsb.lol. adsb.lol's pause is saved with its budget.
 // shortcut: adsb.fi's pause is kept in memory only, so a restart asks it again.
+// One that keeps failing any other way is paused too, until `down` (failed(), below): never saved, and
+// kept apart from `until`, which is the provider's own word or the budget's.
+const working = { failures: 0, failedAt: 0, down: 0 };
 const FEEDS = [
-  { url: (lat, lon) => `https://api.adsb.lol/v2/point/${lat}/${lon}/${RADIUS_NM}`, until: 0, quota: false, backoff: 60 },
-  { url: (lat, lon) => `https://opendata.adsb.fi/api/v3/lat/${lat}/lon/${lon}/dist/${RADIUS_NM}`, until: 0, quota: false, backoff: 60 },
+  { url: (lat, lon) => `https://api.adsb.lol/v2/point/${lat}/${lon}/${RADIUS_NM}`, until: 0, quota: false, backoff: 60, ...working },
+  { url: (lat, lon) => `https://opendata.adsb.fi/api/v3/lat/${lat}/lon/${lon}/dist/${RADIUS_NM}`, until: 0, quota: false, backoff: 60, ...working },
 ];
 const LOL = FEEDS[0];
 const USED = PUBLIC_HOST ? [LOL] : FEEDS;
@@ -145,13 +156,24 @@ async function getJson(url) {
 }
 
 // A feed's `backoff` is in seconds: repeated throttles back off to at most 15 minutes, or the provider's
-// longer delay. Every feed in use paused: the answer counts down to the first to come back.
-const flightLimited = () => {
-  const next = USED.reduce((a, b) => (b.until < a.until ? b : a));
-  return Object.assign(new Error('Flight-data service is busy.'), {
-    status: 429, code: next.quota ? 'flight_quota' : undefined, retryAfter: Math.max(1, Math.ceil((next.until - Date.now()) / 1000)),
-  });
+// longer delay. Every feed in use paused: the answer counts down to the first to come back, and says
+// why that one is paused: busy or out of quota (429), or failing (503).
+const pausedUntil = (feed) => Math.max(feed.until, feed.down);
+const flightPaused = () => {
+  const next = USED.reduce((a, b) => (pausedUntil(b) < pausedUntil(a) ? b : a));
+  const retryAfter = Math.max(1, Math.ceil((pausedUntil(next) - Date.now()) / 1000));
+  if (next.down > next.until) return Object.assign(new Error('Flight-data service is unavailable.'), { status: 503, retryAfter });
+  return Object.assign(new Error('Flight-data service is busy.'), { status: 429, code: next.quota ? 'flight_quota' : undefined, retryAfter });
 };
+// A provider that is down must not cost the day's budget: from the third failure in a row it is paused
+// for 20 s, then 40, then 60 at most, so its return is seen within about a minute. Failures within 10 s of
+// the last one counted are the same one, however many places are watched: a blip under 20 s pauses nothing.
+function failed(feed, now = Date.now()) {
+  if (now - feed.failedAt < FAST_S * 1000) return;
+  if (now - feed.failedAt > 5 * MIN) feed.failures = 0; // nobody asked meanwhile: not in a row
+  feed.failedAt = now;
+  if (++feed.failures > 2) feed.down = now + Math.min(20 * 2 ** (feed.failures - 3), 60) * 1000;
+}
 // adsb.lol's free allowance is spent by this whole server, key or no key (a key can be revoked for
 // repeated 429s). Requests are counted over the last day, 7 days and 30 days, and it
 // pauses, as for an exhausted quota, before any limit is reached.
@@ -238,26 +260,30 @@ async function fetchAircraft(lat, lon) {
   // This runs inside the queue: jobs already waiting must also respect a new provider pause.
   let error;
   for (const feed of USED) {
-    if (Date.now() < feed.until) continue;
+    if (Date.now() < pausedUntil(feed)) continue;
     try {
       if (feed === LOL && !spend()) continue;
       const url = feed.url(lat, lon);
       const data = await getJson(url);
       if (!Array.isArray(data?.ac)) throw new Error('Invalid flight-data response.');
       const { ac, now } = data;
-      feed.backoff = 60;
-      return { source: new URL(url).host, now, ac }; // now: when the feed took this snapshot, epoch ms
+      Object.assign(feed, { backoff: 60 }, working);
+      return { source: new URL(url).host, now, ac: ac.map((row) => thin(row, PAGE_FIELDS)) }; // now: when the feed took this snapshot, epoch ms
     } catch (e) {
       if (e.status === 429) {
         feed.quota = !!e.quota;
         feed.until = Date.now() + Math.max(feed.backoff, e.retryAfter) * 1000;
         feed.backoff = Math.min(feed.backoff * 2, 900);
+        Object.assign(feed, working); // it answers
         if (feed === LOL) save();
-      } else error = e;
+      } else {
+        error = e;
+        if (!e.status) failed(feed); // a status is spend()'s: the provider was not asked
+      }
     }
   }
   // Every feed in use is paused, and none failed otherwise.
-  throw error ?? flightLimited();
+  throw error ?? flightPaused();
 }
 
 // Several people may be watching different addresses. Each address costs one upstream request per 4 s
@@ -329,6 +355,7 @@ function aircraft(lat, lon) {
         const runways = runwayList && nearby(runwayList, +lat, +lon);
         kept.was = cadence(data.ac, { lat: +lat, lon: +lon }, Date.now(), kept.was, runways);
         kept.fresh = kept.was.every * 1000;
+        data.until = kept.at + kept.fresh;
       }
       // `dst` and `dir` are measured from the place asked about, which may be somebody else's: not passed on.
       const ac = data.ac.map(({ dst, dir, ...row }) => row);
@@ -551,12 +578,14 @@ async function handle(req, res) {
     const name = url.pathname === '/' ? 'index.html' : url.pathname.slice(1).replace(/^r\/[\w-]+\//, '');
     const type = TYPES[name.split('.').pop()];
     if (type && /^[\w-]+([./][\w-]+)*$/.test(name)) {
-      let body = await readFile(new URL(`public/${name}`, import.meta.url)).catch(() => null);
+      let body = PUBLIC_HOST ? FILES.get(name) : await readFile(new URL(name, RELEASE_DIR)).catch(() => null);
       if (body && name === 'index.html') {
         seen.count('pages');
         body = body.toString().replaceAll('r/RELEASE/', `r/${RELEASE || releaseOf()}/`);
       }
-      if (body) return res.writeHead(200, { 'content-type': type, 'cache-control': PUBLIC_HOST ? 'no-store' : 'no-cache' }).end(body);
+      // `private`: a CDN must not keep them, or it would hand them out without the password's cookie.
+      const keep = PUBLIC_HOST && type !== TYPES.html && url.pathname.startsWith(`/r/${RELEASE}/`);
+      if (body) return res.writeHead(200, { 'content-type': type, 'cache-control': keep ? 'private, max-age=31536000, immutable' : PUBLIC_HOST ? 'no-store' : 'no-cache' }).end(body);
     }
     if (url.pathname === '/api/aircraft') {
       seen.count('api');
@@ -568,13 +597,14 @@ async function handle(req, res) {
       const wait = PUBLIC_HOST && places.use(who, place);
       if (wait) return refuse(wait, 'Too many locations. Try again in a few minutes.');
       seen.watching(place);
-      const { now, ...data } = await everything(lat.toFixed(3), lon.toFixed(3));
+      const { now, until, ...data } = await everything(lat.toFixed(3), lon.toFixed(3));
       // A page that is sharing its session names it. One that has gone, or switched sharing off since
       // it asked, has closed the connection: what it was not given is not kept.
       if (!req.socket.destroyed && sharing.valid(grant) && url.searchParams.get('log') === grant.id) log.frame(grant.id, now, data.ac);
       // age: seconds since the feed took this snapshot. The page uses it to refuse old data and to
       // allow for the delay; a feed that gives no time is taken at its word.
-      return json(200, { ...data, weather: replay ? null : weather(lat, lon), age: now ? Math.max(0, (Date.now() - now) / 1000) : 0 });
+      // left: in public, seconds until this place's next answer. The page need not ask before (feed.js).
+      return json(200, { ...data, left: until && Math.max(0, (until - Date.now()) / 1000), weather: replay ? null : weather(lat, lon), age: now ? Math.max(0, (Date.now() - now) / 1000) : 0 });
     }
     if (url.pathname === '/api/sharing') {
       if (req.method === 'DELETE') {
