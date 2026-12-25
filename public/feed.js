@@ -56,6 +56,8 @@ export function pacer() {
 
 // A page left in a hidden tab would ask all day for nobody: it stops once it has been hidden this long
 // (paused() in app.js), and asks again the moment it is shown.
+// shortcut: a browser that freezes hidden tabs sooner than that runs nothing here, and the tab's title keeps
+// the last word it had until the tab is shown.
 export const PAUSE_MS = 30 * 60_000;
 
 // In public the server gives the same answer for 10 to 60 s (cadence.js), and says in it for how many

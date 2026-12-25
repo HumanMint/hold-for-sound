@@ -125,7 +125,7 @@ test('an answer or a failure that comes after a newer answer changes nothing', a
       give(slow());
       await page.settle();
       assert.equal(page.said().state, 'hold');
-      assert.match(page.$('feed').textContent, /^1 aircraft .* from api\.adsb\.lol/);
+      assert.match(page.$('feed').textContent, / · 1 aircraft .* from api\.adsb\.lol/);
       assert.deepEqual(page.events, []);
       await page.tick(5);
       assert.equal(n, 3, 'the newer answer is still the one held: nothing to ask');
