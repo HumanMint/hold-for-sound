@@ -132,3 +132,30 @@ test('an answer or a failure that comes after a newer answer changes nothing', a
     });
   }
 });
+
+test('changing the set takes the old one\'s Clear down at once, not at the next second', async (t) => {
+  const page = await open(t, { saved: saved(), answer: (url) => (url.includes('geocode') ? Response.json({ name: 'Elsewhere', lat: 35, lon: -118, elevM: 0, runways: [] }) : url.includes('lat=35') ? new Promise(() => {}) : sky([])) });
+  assert.equal(page.said().state, 'clear');
+  page.form.q.value = 'Elsewhere';
+  page.form.requestSubmit();
+  await page.settle();
+  assert.equal(page.$('where').textContent, 'Elsewhere');
+  assert.deepEqual([page.said().state, page.said().title, page.said().what], ['', 'Waiting', 'for flight data']);
+});
+
+test('a crew link with other settings for the same set is worked out at once, with the provider paused', async (t) => {
+  let up = true;
+  const page = await open(t, {
+    saved: { ...saved(), env: 'stage', floor: '40' },
+    answer: (url) => (url.includes('geocode') ? Response.json(saved().site) : up ? sky([jet(0, { alt_baro: 20_000, gs: 300 })]) : new Response('', { status: 503, headers: { 'retry-after': '60' } })),
+  });
+  up = false;
+  await page.tick(6);
+  assert.equal(page.said().state, 'clear');
+  location.hash = '#set=34.0000,-118.0000&env=outdoors&level=20';
+  page.win.dispatchEvent(new Event('hashchange'));
+  page.$('crew-confirm').returnValue = 'use';
+  page.$('crew-confirm').dispatchEvent(new Event('close'));
+  await page.settle();
+  assert.equal(page.said().state, 'hold');
+});
