@@ -290,20 +290,26 @@ function takeoff(ac, pos, site, runways, alt0, m, heading) {
 // it, dist is the straight-line distance, db the predicted level. A helicopter's x/y are its straight
 // line, and its dist and db are what at least half its likely headings give. Pass floor: -Infinity to
 // get the path of an aircraft that is never audible.
-export function predict(ac, site, { loss, floor, runways = [], landed = false, trim = {}, maxAge = MAX_AGE_S, motion = null, weather = null, weatherAt = null }) {
-  if (!located(ac, maxAge)) return null; // no position, or too old to extrapolate
+export const predict = (ac, site, opts) => predictAt(ac, site, opts, [opts.floor])[0];
+
+// predict() at each of `floors` in turn (`opts.floor` is not used), working out the flight only once.
+// The results share one `path`: it is read, never changed.
+export function predictAt(ac, site, { loss, runways = [], landed = false, trim = {}, maxAge = MAX_AGE_S, motion = null, weather = null, weatherAt = null }, floors) {
+  const none = floors.map(() => null);
+  if (!located(ac, maxAge)) return none; // no position, or too old to extrapolate
   const pos = local(ac, site);
   let path;
   if (ac.alt_baro === 'ground') {
     const [way, other] = ways(ac, motion);
     if (other != null) {
-      const heard = [way, other].map((h) => predict({ ...ac, true_heading: h, track: h }, site, { loss, floor, runways, landed, trim, maxAge, motion, weather, weatherAt }));
-      return heard.filter(Boolean).sort((a, b) => a.startS - b.startS || b.peakDb - a.peakDb)[0] ?? null;
+      const heard = [way, other].map((h) => predictAt({ ...ac, true_heading: h, track: h }, site, { loss, runways, landed, trim, maxAge, motion, weather, weatherAt }, floors));
+      // Which way is heard soonest can differ from one floor to the next.
+      return floors.map((_, i) => heard.map((wins) => wins[i]).filter(Boolean).sort((a, b) => a.startS - b.startS || b.peakDb - a.peakDb)[0] ?? null);
     }
     path = landed ? landedRoll(ac, pos, site, runways, undefined, way) : takeoff(ac, pos, site, runways, undefined, motion, way);
   } else {
     const altFt = ac.alt_geom ?? ac.alt_baro;
-    if (typeof altFt !== 'number') return null;
+    if (typeof altFt !== 'number') return none;
     const alt0 = altFt * FT - site.elevM;
     const vz = ((ac.baro_rate ?? ac.geom_rate ?? 0) * FT) / 60;
     const final = landing(ac, pos, alt0, vz, site, runways);
@@ -311,15 +317,15 @@ export function predict(ac, site, { loss, floor, runways = [], landed = false, t
     const rolling = !final && vz < 1.5 && takeoff(ac, pos, site, runways, alt0, motion, headingOf(ac));
     path = rolling ? (landed ? landedRoll(ac, pos, site, runways, alt0, headingOf(ac)) : rolling) : final ?? (ac.category === 'A7' ? helicopter(ac, pos, alt0, vz, site, motion) : straight(ac, pos, alt0, vz, site));
   }
-  if (!path) return null;
+  if (!path) return none;
 
   const heli = ac.category === 'A7';
   const wall = heli ? loss * 0.8 : loss; // shortcut: uncalibrated rotor-thump allowance; replace with measured low-frequency losses
 
   const kind = engine(ac);
   const samples = [];
-  let win = null;
-  let done = false; // the first audible stretch has ended; later ones are left for a later poll
+  // done: the first audible stretch has ended; later ones are left for a later poll
+  const heard = floors.map((floor) => ({ floor, win: null, done: false }));
   // Start in the past: sound arriving now left the aircraft several seconds ago, and it may already be audible.
   for (let t = -30; t <= HORIZON_S; t += 2) {
     const p = path.at(t + (ac.seen_pos ?? 0));
@@ -341,20 +347,20 @@ export function predict(ac, site, { loss, floor, runways = [], landed = false, t
         wall +
         ANCHOR_DB;
       samples.push({ t, heardAt, x: p.x, y: p.y, alt: p.alt, dist, db });
-      if (db >= floor && !done) {
-        win ??= { startS: heardAt, peakDb: -Infinity, ...(p.spread > ROUGH_DEG * RAD && { rough: true }) };
+      for (const h of heard) if (db >= h.floor && !h.done) {
+        const win = (h.win ??= { startS: heardAt, peakDb: -Infinity, ...(p.spread > ROUGH_DEG * RAD && { rough: true }) });
         win.endS = heardAt;
         if (db > win.peakDb) Object.assign(win, { peakDb: db, peakDistM: dist, peakAltFt: p.alt / FT });
       }
     }
-    if (db < floor && win && !done) {
-      if (win.endS >= 0) done = true;
-      else win = null; // that pass was over before now
+    for (const h of heard) if (db < h.floor && h.win && !h.done) {
+      if (h.win.endS >= 0) h.done = true;
+      else h.win = null; // that pass was over before now
     }
   }
 
-  return (
-    win && {
+  return heard.map(
+    ({ floor, win }) => win && {
       hex: ac.hex,
       flight: ac.flight?.trim(),
       t: ac.t,
@@ -368,7 +374,7 @@ export function predict(ac, site, { loss, floor, runways = [], landed = false, t
       margin: win.peakDb - floor,
       ...win,
       path: samples,
-    }
+    },
   );
 }
 
