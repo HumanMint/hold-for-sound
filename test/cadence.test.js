@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cadence as decide, FAST_S, SLOW_S, RUNWAY_S } from '../cadence.js';
+import { cadence as decide, FAST_S, SLOW_S, RUNWAY_S, NEAR_KM } from '../cadence.js';
 import { staleAfter } from '../public/status.js';
 
 const place = { lat: 34, lon: -118 };
@@ -62,4 +62,11 @@ test('a quiet sky beside a runway is asked about every 30 s, and trusted for 40 
   assert.equal(every([], T, undefined, long), RUNWAY_S, 'measured to the runway, not to its ends');
   // What is busy elsewhere is busy here too.
   assert.equal(every([south(50)], T, undefined, runwaySouth(2)), FAST_S);
+});
+
+test('an answer is quiet only when it would be from any place it also serves, up to 160 m away', () => {
+  const near = NEAR_KM - 0.01;
+  assert.equal(every([south(10 + near, { gs: 0 })]), FAST_S, '10 km from a place nearer to it');
+  assert.equal(every([south(8 + near, { alt_baro: 'ground', gs: 12 })]), FAST_S);
+  assert.equal(every([], T, undefined, runwaySouth(5 + near)), RUNWAY_S);
 });
