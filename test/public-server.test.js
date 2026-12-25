@@ -1221,7 +1221,7 @@ test('live weather is rounded, cached through failure and uses the existing upst
     globalThis.fetch = async (url, options) => {
       if (String(url).includes('/v1/forecast')) {
         appendFileSync(${JSON.stringify(calls)}, JSON.stringify({url, ua:options.headers['user-agent']})+'\\n');
-        if (String(url).includes('latitude=12.347')) throw Error('offline');
+        if (String(url).includes('latitude=12.357')) throw Error('offline');
         return Response.json({hourly:{time:[Math.floor(Date.now()/1000)],temperature_2m:[20],temperature_80m:[19],wind_speed_10m:[5],wind_direction_10m:[0]}});
       }
       return Response.json({ac:[],now:Date.now()});
@@ -1235,7 +1235,7 @@ test('live weather is rounded, cached through failure and uses the existing upst
     await new Promise(done => setTimeout(done, 10));
     assert.ok(i < 99, 'background refresh completes');
   }
-  const failed = '/api/aircraft?lat=12.3471&lon=-65.4321';
+  const failed = '/api/aircraft?lat=12.3571&lon=-65.4321';
   assert.equal(JSON.parse((await request(failed)).body).weather, null);
   await new Promise(done => setTimeout(done, 1200));
   for (let i = 0; i < 3; i++) assert.equal(JSON.parse((await request(failed)).body).weather, null);
