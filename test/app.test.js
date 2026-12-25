@@ -111,3 +111,24 @@ test('a clock set back does not make old data look current', async (t) => {
   await page.tick(65);
   assert.equal(page.said().state, 'clear', 'an answer since then is taken as ever');
 });
+
+test('an answer or a failure that comes after a newer answer changes nothing', async (t) => {
+  for (const slow of [() => sky([], { source: 'the slow one' }), () => new Response('', { status: 503, headers: { 'retry-after': '60' } })]) {
+    await t.test(async (t) => {
+      let give;
+      let n = 0;
+      const page = await open(t, { saved: saved(), answer: () => (++n === 2 ? new Promise((done) => (give = done)) : sky([jet(0)], n > 2 ? { left: 10, weather: { at: Date.now() } } : {})) });
+      await page.tick(10); // the second poll, at 5 s, still waits; the third has its answer
+      assert.equal(n, 3);
+      assert.equal(page.said().state, 'hold');
+      page.events.length = 0;
+      give(slow());
+      await page.settle();
+      assert.equal(page.said().state, 'hold');
+      assert.match(page.$('feed').textContent, /^1 aircraft .* from api\.adsb\.lol/);
+      assert.deepEqual(page.events, []);
+      await page.tick(5);
+      assert.equal(n, 3, 'the newer answer is still the one held: nothing to ask');
+    });
+  }
+});

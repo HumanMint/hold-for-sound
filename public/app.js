@@ -35,6 +35,7 @@ let windows = []; // predicted audible windows, start/end in epoch ms
 let lastData = 0; // epoch ms the newest flight data describes: the last good poll, less the feed's own delay
 let every = 0; // seconds the server keeps this answer: 10 in public, a minute while the sky is quiet (cadence.js)
 let held = null; // the newest answer, and when it was asked for and came: polls run on it until the server has another (feed.js), and a changed setting is worked out from it
+let turns = 0; // counts the polls
 let feedError = ''; // the error from the last poll, or '' if it worked
 let pace = pacer(); // when to ask for flight data again, and when the server said it may come back (feed.js)
 let holding = false;
@@ -246,6 +247,10 @@ document.addEventListener('visibilitychange', keepAwake);
 async function poll() {
   if (!site || !pace.due(Date.now())) return;
   const place = site;
+  const turn = ++turns;
+  // One request can be slow enough for the next to be answered first. What it brings then, an answer or
+  // a failure, is older news.
+  const late = () => site !== place || turn < held?.turn;
   try {
     const asked = stamp();
     // A shared session always asks: the server keeps the feed beside its log only as it answers.
@@ -253,8 +258,8 @@ async function poll() {
       const res = await fetch(`api/aircraft?lat=${site.lat}&lon=${site.lon}${shared}`, { signal: shared ? unshare.signal : undefined, headers: shareToken ? { 'x-hfs-share': shareToken } : {} });
       if (res.status === 401) return location.reload(); // the access password changed: the server now shows its login page
       const answer = await feedResponse(res);
-      if (site !== place) return; // a request from the previous location cannot populate the new one
-      held = { answer, asked, got: stamp() };
+      if (late()) return; // nor can a request from the previous location populate the new one
+      held = { answer, asked, got: stamp(), turn };
     }
     feedError = '';
     pace.worked();
@@ -262,7 +267,7 @@ async function poll() {
     const data = held.answer;
     $('feed').textContent = `${data.ac.length} aircraft within 30 nm from ${data.source}, at ${clock(lastData)}`;
   } catch (e) {
-    if (site !== place) return;
+    if (late()) return;
     if (held) held.answer = { ...held.answer, left: 0 }; // still what a changed setting is worked out from, but the next poll asks
     if (e.name === 'AbortError') return; // sharing went off while it was asking: the next poll asks again
     if (held) held.answer.weather = null;
