@@ -6,6 +6,10 @@ import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { read, PAGE_FIELDS } from '../log.js';
+import { details } from '../public/details.js';
+import { follow } from '../public/lost.js';
+import { ENVIRONMENTS } from '../public/predict.js';
 
 // The server itself, run as `npm start` runs it, for what only shows with real requests.
 
@@ -103,12 +107,67 @@ test('without PUBLIC_HOST, a pause from adsb.lol leaves adsb.fi in use, and asks
     up.at(ms);
     const res = await fetch(`${url}/api/aircraft?lat=34&lon=-118`);
     assert.equal(res.status, 200);
-    assert.equal((await res.json()).source, 'opendata.adsb.fi');
+    const answer = await res.json();
+    assert.equal(answer.source, 'opendata.adsb.fi');
+    assert.equal(answer.left, undefined, 'the page asks at every poll');
   }
   assert.deepEqual(up.calls(), ['api.adsb.lol', 'opendata.adsb.fi', 'opendata.adsb.fi', 'opendata.adsb.fi']);
   up.at(21_601_000);
   await fetch(`${url}/api/aircraft?lat=34&lon=-118`);
   assert.equal(up.calls().at(-2), 'api.adsb.lol', 'and asks it again once its pause is over');
+});
+
+test('without PUBLIC_HOST, a provider that keeps failing is paused by itself, and the answer is about the first to come back', async (t) => {
+  const LOL = 'api.adsb.lol';
+  const FI = 'opendata.adsb.fi';
+  // One says to wait 6 hours and the other fails, either way round: 502 while it is asked, then its own short pause.
+  await Promise.all([LOL, FI].map(async (failing) => {
+    const up = providers(`(host) => new Response('', host === '${failing}' ? { status: 502 } : { status: 429, headers: { 'retry-after': '21600' } })`);
+    const url = await serve(t, up.env);
+    const ask = (ms) => { up.at(ms); return fetch(`${url}/api/aircraft?lat=34&lon=-118`); };
+    for (const ms of [0, 11_000, 22_000]) assert.equal((await ask(ms)).status, 502);
+    const paused = await ask(30_000);
+    assert.equal(paused.status, 503, 'unavailable, not busy');
+    assert.ok(Number(paused.headers.get('retry-after')) <= 20, paused.headers.get('retry-after'));
+    assert.deepEqual(up.calls(), [LOL, FI, failing, failing]);
+    assert.equal((await ask(50_000)).status, 502);
+    assert.deepEqual(up.calls(), [LOL, FI, failing, failing, failing], 'asked again after 20 s, while the other waits');
+  }));
+  const up = providers((host) => (host === 'api.adsb.lol' ? new Response('', { status: 502 }) : Response.json({ ac: [], now: Date.now() })));
+  const url = await serve(t, up.env);
+  for (const ms of [0, 11_000, 22_000, 30_000]) {
+    up.at(ms);
+    assert.equal((await fetch(`${url}/api/aircraft?lat=34&lon=-118`)).status, 200);
+  }
+  assert.deepEqual(up.calls(), [LOL, FI, LOL, FI, LOL, FI, FI], 'adsb.fi answers alone while adsb.lol is paused');
+});
+
+test('a feed row reaches the page with every field it reads, and no others', async (t) => {
+  // The recording's rows, with the rest of what a live feed sends.
+  const more = { type: 'adsb_icao', r: 'N123UA', desc: 'BOEING 737-800', ownOp: 'UNITED AIRLINES INC', year: '2004', squawk: '4521', ias: 212, tas: 231, mach: 0.352, wd: 261, ws: 14, oat: 9, tat: 16, track_rate: 0.03, roll: -0.18, mag_heading: 241.52, emergency: 'none', nav_qnh: 1015.2, nav_altitude_fms: 5008, nav_heading: 239.06, nav_modes: ['autopilot'], nic: 8, rc: 186, version: 2, nic_baro: 1, nac_p: 10, nac_v: 2, sil: 3, sil_type: 'perhour', gva: 2, sda: 2, alert: 0, spi: 0, mlat: [], tisb: [], messages: 9000, seen: 0.1, rssi: -21.3, dst: 3.2, dir: 120.4 };
+  const all = { hex: 'a00001', flight: 'UAL1    ', t: 'B738', category: 'A3', alt_baro: 2000, alt_geom: 2100, gs: 160, track: 263, true_heading: 262, baro_rate: -700, geom_rate: -690, nav_altitude_mcp: 1000, seen_pos: 0.4, lat: 33.94, lon: -118.3, ...more };
+  const full = [all, { ...all, hex: 'a00002', gs: null, squawk: null, year: null }, ...read(new URL('fixtures/lax.jsonl', import.meta.url))[0].ac.map((ac) => ({ ...more, ...ac }))];
+  const url = await serve(t, providers(`() => Response.json({ now: Date.now(), ac: ${JSON.stringify(full)} })`).env);
+  const { ac } = await (await fetch(`${url}/api/aircraft?lat=33.938&lon=-118.440`)).json();
+  assert.deepEqual(Object.keys(ac[0]).sort(), [...PAGE_FIELDS].sort());
+  assert.deepEqual([ac[1].gs, ac[1].year], [null, null], 'a null is passed on as it came');
+
+  // The page says the same from these rows as from the full ones.
+  const now = Date.now();
+  const site = { lat: 33.938, lon: -118.44, elevM: 30 };
+  const runways = [{ airport: 'KLAX', ends: [{ id: '07L', lat: 33.9358, lon: -118.4193 }, { id: '25R', lat: 33.9399, lon: -118.3798 }] }];
+  const said = (rows) => {
+    const { tracks, windows } = follow(new Map(), rows, now, site, () => ({ ...ENVIRONMENTS.outdoors, runways }));
+    return { tracks, windows, opened: windows.map((w) => details({ ...w, start: now + w.startS * 1000, end: now + w.endS * 1000 }, rows.find((ac) => ac.hex === w.hex), now)) };
+  };
+  assert.ok(said(ac).windows.length > 1);
+  assert.deepEqual(said(ac), said(full));
+
+  // And no script in public/ reads a field that is not sent. Rows are called `ac` there; `data.ac` is the list.
+  const scripts = readdirSync(join(ROOT, 'public')).filter((f) => f.endsWith('.js'));
+  const reads = new Set(scripts.flatMap((f) => [...readFileSync(join(ROOT, 'public', f), 'utf8').matchAll(/(?<!data\.)\bac\??\.(\w+)/g)].map((m) => m[1])));
+  assert.deepEqual([...reads].filter((field) => !PAGE_FIELDS.includes(field)), [], 'add it to PAGE_FIELDS in log.js');
+  assert.deepEqual(PAGE_FIELDS.filter((field) => !reads.has(field)), [], 'sent, and read by nothing');
 });
 
 test('the page asks for its scripts and styles under its release, so no browser runs a copy from an earlier one', async (t) => {

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ENVIRONMENTS } from '../public/predict.js';
+import { ENVIRONMENTS, predict } from '../public/predict.js';
 import { follow, LOST_S, CAP_S, UNSURE_S } from '../public/lost.js';
 import { status } from '../public/status.js';
 
@@ -291,4 +291,20 @@ test('the rest of a rollout does not count as arriving again, so a later departu
   // The same aircraft, 3 min after its approach, rolling east down 09: a takeoff, not another rollout.
   const out = poll(185, [{ ...final27, alt_baro: 'ground', lon: lon(-4500), gs: 60, track: 90, true_heading: 90 }]);
   assert.deepEqual([out.windows.map((w) => [w.phase, w.runway]), state(out)], [[['taking off from', '09']], 'hold']);
+});
+
+test('the path and the window worked out together are what predict() gives for each alone', () => {
+  // Rolling where two runways cross, its heading along one and its track along the other. The higher
+  // runway leads over the site, so it is a hair farther now but the only one loud enough to be heard.
+  const crossing = [{ ...runways[0], elevM: 30 }, { airport: 'TEST', ends: [{ id: '18', lat: 34.014, lon: lon(-3500) }, { id: '36', lat: 33.986, lon: lon(-3500) }] }];
+  const unsure = { hex: 'b0th', category: 'A3', alt_baro: 'ground', lat: 34, lon: lon(-3500), gs: 60, track: 0, true_heading: 90, seen_pos: 0 };
+  const opts = { ...ENVIRONMENTS.outdoors, floor: 65, runways: crossing };
+  const rows = [inbound, { ...at(inbound, 200), hex: 'past' }, final27, unsure];
+  const { tracks, windows } = follow(new Map(), rows, T0, site, () => opts);
+  const alone = (floor) => rows.map((ac) => predict(ac, site, { ...opts, floor })).filter(Boolean).map((w) => ({ ...w, seenAt: T0 }));
+  assert.deepEqual(tracks, alone(-Infinity));
+  assert.deepEqual(windows, alone(65));
+  assert.deepEqual(windows.map((w) => w.hex), ['abc123', 'f1a127', 'b0th']);
+  assert.deepEqual([tracks[3].runway, windows[2].runway], ['36', '09'], 'the way it goes is chosen for each floor');
+  assert.equal(windows[0].path, tracks[0].path, 'one flight, worked out once');
 });

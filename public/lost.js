@@ -33,7 +33,7 @@
 // shortcut: CAP_S for a lined-up aircraft rests on one, which the feed lost lined up and which rolled
 // 96 s after its last position.
 
-import { located, predict, MAX_AGE_S } from './predict.js';
+import { located, predictAt, MAX_AGE_S } from './predict.js';
 import { STALE_MS } from './status.js';
 
 export const LOST_S = STALE_MS / 1000; // a position this much older than its answer is no longer a report
@@ -57,9 +57,8 @@ export function follow(known, rows, now, site, optsFor, age = 0) {
   // the estimate has left.
   const due = (win, left) => win && { win, from: now + win.startS * 1000, until: now + Math.min(win.endS, left + UNSURE_S) * 1000 };
   // Lined up and lost, with `left` seconds until its position is CAP_S old: if its takeoff would be
-  // heard, an `unsure` window from now until then, with no path and no track; else it is forgotten.
-  const waiting = (ac, opts, left) => {
-    const win = predict(ac, site, opts);
+  // heard (`win`), an `unsure` window from now until then, with no path and no track; else it is forgotten.
+  const waiting = (ac, win, left) => {
     if (!win) return known.delete(ac.hex);
     known.set(ac.hex, { ac, at: now, win, from: now, until: now + left * 1000 }); // and nothing is left when it runs out
     windows.push({ ...win, startS: 0, endS: left, path: [], unsure: true, ...mark(ac) });
@@ -69,16 +68,15 @@ export function follow(known, rows, now, site, optsFor, age = 0) {
     if (!located(ac, maxAge) || here.has(ac.hex)) continue;
     here.add(ac.hex);
     const opts = { ...optsFor(ac), maxAge };
-    const track = predict(ac, site, { ...opts, floor: -Infinity });
+    const [track, win] = predictAt(ac, site, opts, [-Infinity, opts.floor]);
     if (!track) {
       known.delete(ac.hex); // reported, with nothing to predict (on the ground, say): no estimate outlives that
       continue;
     }
     if (track.phase === 'lined up on' && ac.seen_pos > LOST_S + age) {
-      waiting(ac, opts, CAP_S - ac.seen_pos);
+      waiting(ac, win, CAP_S - ac.seen_pos);
       continue;
     }
-    const win = predict(ac, site, opts);
     known.set(ac.hex, { ac, at: now, ...due(win, CAP_S - (ac.seen_pos ?? 0)) });
     tracks.push({ ...track, ...mark(ac) });
     if (win) windows.push({ ...win, ...mark(ac) });
@@ -95,12 +93,11 @@ export function follow(known, rows, now, site, optsFor, age = 0) {
       continue;
     }
     const opts = { ...optsFor(ac), maxAge: Infinity };
-    const track = predict(ac, site, { ...opts, floor: -Infinity });
+    const [track, win] = predictAt(ac, site, opts, [-Infinity, opts.floor]);
     if (track?.phase === 'lined up on') {
-      waiting(ac, opts, left);
+      waiting(ac, win, left);
       continue;
     }
-    const win = track && predict(ac, site, opts);
     if (!win || win.startS >= left) {
       known.delete(hex); // nothing left to hear of it, or nothing that can still be trusted
       continue;
