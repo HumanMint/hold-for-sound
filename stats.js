@@ -51,6 +51,9 @@ function lately(max) {
   };
 }
 
+// A page watching a quiet sky asks every 60 to 65 s (public/feed.js): it is still there between two of them.
+const WATCHED = 90_000;
+
 export function traffic(clock = Date.now, max = 5000) {
   const since = clock();
   const total = { requests: 0, pages: 0, api: 0, refused: 0, badPasswords: 0, upstream: 0 };
@@ -81,7 +84,7 @@ export function traffic(clock = Date.now, max = 5000) {
     report() {
       const now = clock();
       const distinct = (who) => ({ hour: who.within(HOUR, now), day: who.within(24 * HOUR, now) });
-      return { since, now, ...total, visitors: distinct(visitors), strangers: distinct(strangers), addresses: sets.within(60_000, now) };
+      return { since, now, ...total, visitors: distinct(visitors), strangers: distinct(strangers), addresses: sets.within(WATCHED, now) };
     },
     // One line for the log about the `ms` since the last one, or null when nothing happened in it.
     line(ms) {
@@ -89,7 +92,7 @@ export function traffic(clock = Date.now, max = 5000) {
       const counts = Object.keys(total).map((name) => [name, total[name] - logged[name]]);
       logged = { ...total };
       if (!counts.some(([, n]) => n)) return null;
-      counts.push(['visitors', visitors.within(ms, now)], ['strangers', strangers.within(ms, now)], ['addresses', sets.within(60_000, now)]);
+      counts.push(['visitors', visitors.within(ms, now)], ['strangers', strangers.within(ms, now)], ['addresses', sets.within(WATCHED, now)]);
       return `traffic, ${ms / 60_000} min: ${counts.map(([name, n]) => `${n} ${name}`).join(', ')}`;
     },
   };
