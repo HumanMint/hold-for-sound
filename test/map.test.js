@@ -285,7 +285,7 @@ test('aircraft move on only for as long as the page trusts the data, a kept answ
 test('the map never says there is nothing while the banner counts an aircraft it has no place for', () => {
   const now = 1e12;
   const win = (more) => ({ hex: 'aaa111', flight: 'TST1', start: now - 5000, end: now + 30_000, ...more });
-  const on = (windows, taxiing, banner, craft = [], coming = []) => wording(craft, coming, { windows, taxiing }, banner, now);
+  const on = (windows, taxiing, banner, craft = [], coming = []) => wording(craft, coming, { windows, taxiing, site: { runways: [] } }, banner, now);
   assert.deepEqual(on([], [], 'clear'), { notice: 'No aircraft in range.', says: '0 aircraft in range. None predicted to be heard.' });
   // Lost while still due: the banner says it may still be audible.
   assert.deepEqual(on([win({ unsure: true })], [], 'soon'), { notice: 'No position: TST1.', says: 'Predicted to be heard: TST1, no position, may still be audible.' });
@@ -295,6 +295,7 @@ test('the map never says there is nothing while the banner counts an aircraft it
   assert.deepEqual(on([], [{ hex: 'ccc333' }], 'clear'), { notice: 'No position: ccc333.', says: 'May take off: ccc333.' });
   // A hold that has ended and is being checked: no window is left, and it is not quiet yet.
   assert.deepEqual(on([win({ end: now - 1 })], [], 'hold'), { notice: '', says: '' });
+  assert.deepEqual(wording([], [], { windows: [], taxiing: [], site: {} }, 'clear', now), { notice: 'No aircraft in range. Takeoffs not predicted.', says: '0 aircraft in range. None predicted to be heard. Takeoffs not predicted.' }, 'the runways not known');
   // One it does have a place for is told as before.
   assert.deepEqual(on([win()], [], 'hold', [{ hex: 'aaa111' }], ['TST1, 2.0 km N of the set, heard now']), { notice: '', says: '1 aircraft in range. Predicted to be heard: TST1, 2.0 km N of the set, heard now.' });
 });

@@ -61,6 +61,8 @@ The microphone choices keep separate learned observations: Outdoors, Indoors (wi
 
 In public mode the server asks the flight feed for a place every 10 seconds while an aircraft may matter soon (one that could come within about 10 km, or that is moving on the ground nearby), and once a minute while the sky is quiet, or every 30 seconds within 5 km of a runway; the page cannot ask faster. A quiet answer is trusted for 80 seconds (40 beside a runway), and Clear then says **Checked every 1:00** (or **0:30**): a takeoff the feed did not see on the ground can show up to that much later.
 
+Runways come from a list the server downloads. Until it has it, no takeoff can be predicted and Clear says **Takeoffs not predicted**; the page asks again every minute.
+
 A tab hidden for 30 minutes stops asking and says **Paused**, unless it is listening or sharing; it starts again at once when shown.
 
 Source levels use a small table of conservative type offsets, with engine and size fallbacks. Takeoff power falls to a guessed cutback level after climbing 450 m above the runway; other climbs, descents, approaches and rollout have separate levels. Jets gain an aft lobe strongest around 130° from the nose, propellers a broadside lobe, and helicopters a descent increment. Unknown direction uses the loudest lobe. Learned per-category microphone corrections still add to these levels.

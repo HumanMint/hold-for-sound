@@ -30,7 +30,7 @@ const put = (el, text) => {
   if (el.textContent !== text) el.textContent = text;
 };
 
-let site = null; // { name, lat, lon, elevM, runways }
+let site = null; // { name, lat, lon, elevM, runways }: no `runways` while the server has no list of them, [] where there are none
 let windows = []; // predicted audible windows, start/end in epoch ms
 let lastData = 0; // epoch ms the newest flight data describes: the last good poll, less the feed's own delay
 let every = 0; // seconds the server keeps this answer: 10 in public, a minute while the sky is quiet (cadence.js)
@@ -184,7 +184,7 @@ function log(kind, text) {
 function save() {
   if (real) return; // nothing a demo changed is kept
   try {
-    localStorage.setItem('hfs', JSON.stringify({ q: form.q.value, env: form.env.value, floor: form.floor.value, manual, offset, site, crew: crewLevel }));
+    localStorage.setItem('hfs', JSON.stringify({ v: 2, q: form.q.value, env: form.env.value, floor: form.floor.value, manual, offset, site, crew: crewLevel }));
   } catch {}
 }
 
@@ -208,7 +208,7 @@ function showSite() {
     rel: 'noopener',
     textContent: 'Open live map',
   });
-  const airports = [...new Set(site.runways.map((r) => r.airport))];
+  const airports = [...new Set((site.runways ?? []).map((r) => r.airport))];
   const near = airports.length ? `, runways at ${airports.slice(0, 4).join(', ')}${airports.length > 4 ? ' and more' : ''}` : '';
   $('site').replaceChildren(`Watching ${site.name} (${Math.round(site.elevM)} m elevation${near}). `, map);
   settings.close();
@@ -258,7 +258,9 @@ document.addEventListener('visibilitychange', () => {
 });
 
 async function poll() {
-  if (!site || paused() || !pace.due(Date.now())) return;
+  if (!site || paused()) return;
+  if (!site.runways) findRunways();
+  if (!pace.due(Date.now())) return;
   const place = site;
   const turn = ++turns;
   // One request can be slow enough for the next to be answered first. What it brings then, an answer or
@@ -290,6 +292,27 @@ async function poll() {
     $('feed').textContent = feedError;
     render();
   }
+}
+
+// While the server has no list of runways no takeoff can be predicted, and every Clear says so (show()).
+// They are asked for again each minute, by the set's coordinates, and taken up where the page stands.
+let runwaysAsked = 0;
+async function findRunways() {
+  if (Math.abs(Date.now() - runwaysAsked) < 60_000) return;
+  runwaysAsked = Date.now();
+  const place = site;
+  try {
+    const { runways } = await (await fetch(`api/geocode?q=${place.lat},${place.lon}`)).json();
+    if (site !== place || !runways) return;
+    place.runways = runways;
+  } catch {
+    return;
+  }
+  rolls = { key: '', list: [] };
+  save();
+  const fresh = Date.now() - lastData <= staleAfter(every);
+  lastData = 0; // a first look again: an aircraft now on the ground may have landed with nobody to see it
+  if (fresh) work();
 }
 
 // Works out what will be heard from the newest answer, with the set and the settings as they are now,
@@ -382,7 +405,9 @@ let told = ''; // the last hfs:status, as JSON
 const bar = $('bar');
 const both = [$('status'), bar];
 // `bound` marks a countdown that is a limit and not a promise ("or less"): the slim bar must say so too.
+// While the runways are not known, every Clear says beside it what that leaves out.
 function show(state, word, count, what, then, bound = false) {
+  const blind = state === 'clear' && !site.runways ? 'Takeoffs not predicted' : '';
   if (bar.className !== state) for (const el of both) el.className = state;
   for (const el of both) {
     el.toggleAttribute('data-stale', !state); // no state while watching means the data can't be trusted
@@ -390,9 +415,10 @@ function show(state, word, count, what, then, bound = false) {
     put(el.querySelector('.count'), count);
   }
   put(bar.querySelector('.count'), count && bound ? `${count} or less` : count);
-  put($('what'), what);
+  put(bar.querySelector('.note'), blind);
+  put($('what'), blind || what);
   put($('then'), then);
-  document.title = count ? `${word} ${count}` : word;
+  document.title = `${word} ${count}`.trim() + (blind && ` · ${blind}`);
   if (banner !== word && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
     for (const el of both) el.querySelector('.lamp').animate({ opacity: [1, 0.15, 1] }, { duration: 500, iterations: 3 });
   }
@@ -583,7 +609,7 @@ function render() {
   } else if (fast) {
     show('clear', 'Clear', '', `until a takeoff at ${from.join(' or ')}`, `${fast}${checked}`.trim());
   } else {
-    show('clear', 'Clear', `${HORIZON_S / 60}:00+`, 'nothing predicted', checked.trim());
+    show('clear', 'Clear', site.runways ? `${HORIZON_S / 60}:00+` : '', 'nothing predicted', checked.trim());
   }
 
   if (unsure && now - (warned.get(`lost ${unsure.hex}`) ?? 0) > 300_000) {
@@ -613,7 +639,7 @@ function render() {
     if (unsure) holding = false;
     else if (quiet) log('soon', `Not heard: ${label(quiet)}.`);
     else if (state === 'soon') log('soon', `Quiet for ${mmss(next.start - now)} only, then ${label(next.first)}.`);
-    else log('clear', next ? `Clear. Next aircraft in ${mmss(next.start - now)}.` : 'Clear. Nothing else predicted.');
+    else log('clear', `Clear. ${next ? `Next aircraft in ${mmss(next.start - now)}.` : 'Nothing else predicted.'}${site.runways ? '' : ' Takeoffs not predicted.'}`);
   }
 
   // A row that changes place or list can lose keyboard focus: put it back on the same aircraft.
@@ -622,7 +648,7 @@ function render() {
   list($('upcoming'), live, now);
   list($('ground'), taxiing, now);
   if (focused && !document.activeElement.closest('.traffic li')) document.querySelector(`.traffic li[data-hex="${focused}"] button`)?.focus();
-  put($('none'), fast || taxi ? 'None predicted.' : `None in the next ${HORIZON_S / 60} minutes.`);
+  put($('none'), fast || taxi || !site.runways ? 'None predicted.' : `None in the next ${HORIZON_S / 60} minutes.`);
   $('none').hidden = live.length > 0;
 }
 
@@ -705,7 +731,9 @@ async function watch(mine, crew) {
     if (example) data.name = example.dataset.name;
     const moved = !site || data.lat !== site.lat || data.lon !== site.lon;
     if (moved) untune();
+    else data.runways ??= site.runways; // known already
     site = data;
+    runwaysAsked = Date.now();
     if (crew) {
       untune();
       form.env.value = crew.env;
@@ -822,6 +850,7 @@ try {
     offset = saved.offset ?? 0;
     crewLevel = Number.isFinite(saved.crew) ? saved.crew : null; // a linked level not yet taken up by learning
     site = saved.site;
+    if (saved.v !== 2 && !site?.runways?.length) delete site?.runways; // saved when a list that failed to load looked like none
   }
 } catch {}
 const clearCrew = () => history.replaceState(history.state, '', location.pathname + location.search);
@@ -848,8 +877,7 @@ showSetup();
 const useCrew = arrive(savedLevel);
 addEventListener('hashchange', () => arrive(form.floor.value));
 if (!site && !useCrew) settings.showModal();
-if (!useCrew && site && !site.runways) form.requestSubmit(); // saved before runways were looked up: look the address up again
-else if (!useCrew && site) {
+if (!useCrew && site) {
   showSite();
   poll();
 }

@@ -86,7 +86,7 @@ test('the poller, every 5 s against a server paused for 6 h, asks once a minute 
   // poll() asks the pacer, and nothing else, whether to ask.
   const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
   const poll = app.slice(app.indexOf('async function poll() {')).split('\n');
-  assert.equal(poll[1].trim(), 'if (!site || paused() || !pace.due(Date.now())) return;');
+  assert.deepEqual(poll.slice(1, 4).map((line) => line.trim()), ['if (!site || paused()) return;', 'if (!site.runways) findRunways();', 'if (!pace.due(Date.now())) return;']);
   assert.ok(app.includes('pace.failed(e.retryAfter, Date.now());') && app.includes('pace.worked();'));
   assert.doesNotMatch(app, /feedRetryAt|askAt/);
 });
