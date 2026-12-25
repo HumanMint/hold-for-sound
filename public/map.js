@@ -695,15 +695,17 @@ document.addEventListener('hfs:update', (e) => {
 });
 
 // About 15 frames a second while something on the map moves, and one redraw a second otherwise, for
-// the countdowns; nothing at all while the page is hidden. With reduced motion nothing moves.
+// the countdowns; nothing at all while the page is hidden. With reduced motion nothing moves. Scrolled
+// out of sight it keeps the one redraw a second, so scrolling back finds a recent picture.
 let frameId = 0;
 let timer = 0;
 let lastFrame = 0;
+let onScreen = true;
 function animate() {
   if (frameId || document.hidden || !last) return;
   const now = Date.now();
   const eased = Math.max(-Infinity, ...[...slip.values()].map((s) => s.at));
-  if (moving({ reduced: still.matches, fresh: !isStale(now), tracks: craft.filter((c) => c.track).length, eased, now, ms: SLIP_MS })) frameId = requestAnimationFrame(loop);
+  if (moving({ onScreen, reduced: still.matches, fresh: !isStale(now), tracks: craft.filter((c) => c.track).length, eased, now, ms: SLIP_MS })) frameId = requestAnimationFrame(loop);
 }
 function loop(ts) {
   frameId = 0;
@@ -746,6 +748,11 @@ document.fonts?.addEventListener('loadingdone', () => {
   draw();
 });
 new ResizeObserver(layout).observe(frame);
+// One callback can carry several entries, oldest first: the last is how things are now.
+new IntersectionObserver((entries) => {
+  onScreen = entries.at(-1).isIntersecting;
+  animate();
+}).observe(frame);
 
 readTheme();
 run();
