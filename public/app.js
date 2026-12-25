@@ -3,7 +3,7 @@ import { freshWeather } from './weather.js';
 import { parse as crewParse, link as crewLink, matches as crewMatches } from './crew.js';
 import { follow } from './lost.js';
 import { notHeard } from './unheard.js';
-import { widen, resettle } from './widen.js';
+import { widen } from './widen.js';
 import { remember, motion, arrivals } from './motion.js';
 import { status, steady, staleAfter } from './status.js';
 import { locate, blocked, failed, WAIT_MS } from './locate.js';
@@ -143,7 +143,6 @@ function untune() {
   if (manual != null) form.floor.value = manual;
   tuned = { floor: null, trim: {} };
   timing = { offsets: {}, lag: null };
-  resettle(widened, Date.now());
   offset = 0;
   manual = null;
 }
@@ -257,6 +256,7 @@ let heardAt = { at: 0, ran: -Infinity }; // when it last listened
 document.addEventListener('hfs:heard', () => (heardAt = stamp()));
 // By whichever clock says longer: one stops while the device sleeps, the other can be set back.
 const since = ({ at, ran }) => Math.max(Date.now() - at, performance.now() - ran);
+let resting = false; // paused, as of the last render()
 const paused = () => document.hidden && !shared && Math.min(since(turnedAt), since(heardAt)) >= PAUSE_MS;
 document.addEventListener('visibilitychange', () => {
   turnedAt = stamp();
@@ -328,6 +328,7 @@ async function findRunways() {
 // and shows it. Only this does: for poll(), and for rework() when a setting has changed, which cannot
 // wait for the next answer, since there may be none (the provider paused or failing). The answer keeps
 // its own time, so working it out again never makes it look any newer.
+let workedFor = ''; // the mic place and levels the windows were last worked out for
 let redo = false; // a setting has changed since the windows were worked out: render() waits for them
 function work() {
   redo = false;
@@ -362,7 +363,9 @@ function work() {
   const { tracks, windows: audible } = follow(known, data.ac, now, site, opts, age);
   // Where the microphone has heard the feed run early or late, the window opens earlier or closes
   // later by as much, and a widened end stands once announced (widen.js).
-  windows = widen(audible, now, timing, widened);
+  const setting = JSON.stringify([form.env.value, form.floor.value, tuned.trim]);
+  windows = widen(audible, now, timing, widened, setting !== workedFor);
+  workedFor = setting;
   for (const use of tracks) {
     // An estimate counts here too: an aircraft lost on final that turns up on the runway has landed.
     if (use.phase === 'landing on' && !use.rollout) arrivingAt.set(use.hex, now); // the approach, not the rollout after it
@@ -396,7 +399,6 @@ function rework() {
 // Nothing known of the sky any more, as on a page just opened: the next answer starts afresh.
 function forget() {
   newest = ++turns; // whatever is still on its way was asked for before this
-  if (pace.due(Date.now())) feedError = ''; // and its time to ask again has come: that is no news
   held = weather = shown = null;
   lastData = listedAt = every = 0;
   holding = false;
@@ -543,7 +545,12 @@ function render() {
   if (redo) return; // what there is to show is for the setting before: work() is about to run, and draws
   if (weather && !freshWeather(weather, Date.now())) clearWeather();
   if (!site) return;
-  if (paused() && lastData) forget(); // what it last knew must not greet whoever comes back
+  // What it last knew must not greet whoever comes back, nor an error it is past waiting for.
+  if (paused() !== resting) {
+    resting = !resting;
+    if (resting) forget();
+    else if (pace.due(Date.now())) feedError = '';
+  }
   placeBar();
   const now = Date.now();
   const audible = notHeard(windows, audibility, now);
@@ -677,7 +684,6 @@ form.addEventListener('input', (e) => {
     untune();
     form.floor.value = ENVIRONMENTS[form.env.value].floor;
   }
-  if (e.target.name === 'floor') resettle(widened, Date.now());
   if (e.target.name === 'floor' && tuned.floor != null) {
     offset = form.floor.value - tuned.floor;
     if (tuned.early) manual = +form.floor.value;
@@ -704,7 +710,6 @@ document.addEventListener('hfs:tune', (e) => {
   }
   save();
   showSetup();
-  resettle(widened, Date.now());
   rework();
 });
 // Quiet evidence applies at once; its expiry restores predictions even if audio stops arriving.

@@ -344,28 +344,58 @@ test('a widened hold ends once the mic place, the slider or what is learned make
   }
 });
 
+test('what is learned while a widened hold is on never ends it early', async (t) => {
+  for (const tell of [
+    async (page) => { await page.send('hfs:timing', { offsets: {}, lag: 0 }); await page.send('hfs:tune', { floor: 55, trim: { A5: -2 } }); },
+    async (page) => { await page.send('hfs:timing', { offsets: {}, lag: null, demo: true }); await page.send('hfs:tune', { floor: null, trim: {}, demo: true }); },
+    async (page) => { page.lose(); await page.tick(5); await page.send('hfs:tune', { floor: 54, trim: {} }); },
+  ]) {
+    await t.test(async (t) => {
+      const start = Date.parse('2026-12-25T12:00:00Z');
+      let lost = false;
+      const page = await open(t, { saved: { ...saved(), floor: '55' }, answer: () => sky(lost ? [] : over(0, start)(Date.now())) });
+      page.lose = () => (lost = true);
+      await page.send('hfs:timing', { offsets: {}, lag: 15 });
+      await page.tick(5);
+      const { end } = page.events.findLast(([name]) => name === 'update')[1].windows[0];
+      await tell(page);
+      while (page.now() < end - 1000) {
+        assert.equal(page.said().state, 'hold', `${(end - page.now()) / 1000} s before the end it announced`);
+        await page.tick(1);
+      }
+    });
+  }
+});
+
 test('coming back to a paused tab shows nothing from before: no old error, and no late failure', async (t) => {
   const down = (s) => new Response('', { status: 503, headers: { 'retry-after': `${s}` } });
-  const waiting = [];
-  let answer = () => sky([]);
-  const page = await open(t, { saved: saved(), answer: () => answer() });
-  await page.show(false);
-  await page.tick(29 * 60 + 40);
-  answer = () => down(8);
-  await page.tick(5); // refused, and asked again just before the pause
-  answer = () => new Promise((done) => waiting.push(done));
-  await page.tick(17);
-  assert.deepEqual([page.said().word, waiting.length], ['Paused', 1]);
-  await page.tick(3600);
-  await page.show(true);
-  assert.deepEqual([page.said().word, waiting.length], ['Waiting', 2]);
-  waiting[0](down(3600));
-  await page.settle();
-  await page.tick(1);
-  assert.equal(page.said().word, 'Waiting');
-  waiting[1](sky([]));
-  await page.settle();
-  assert.equal(page.said().state, 'clear');
+  // Refused with a wait that ends before the pause or after it, and with an answer before that or none ever.
+  for (const [wait, first, asks] of [[8, () => sky([]), 1], [20, () => sky([]), 0], [8, () => down(8), 1]]) {
+    await t.test(async (t) => {
+      const waiting = [];
+      let answer = first;
+      const page = await open(t, { saved: saved(), answer: () => answer() });
+      await page.show(false);
+      await page.tick(29 * 60 + 40);
+      answer = () => down(wait);
+      await page.tick(5);
+      answer = () => new Promise((done) => waiting.push(done));
+      await page.tick(17);
+      assert.equal(page.said().word, 'Paused');
+      assert.ok(waiting.length === asks || first().status === 503, `${waiting.length} still on their way`);
+      const before = waiting.length;
+      await page.tick(3600);
+      await page.show(true);
+      assert.deepEqual([page.said().word, waiting.length], ['Waiting', before + 1]);
+      for (const give of waiting.slice(0, before)) give(down(3600));
+      await page.settle();
+      await page.tick(1);
+      assert.equal(page.said().word, 'Waiting');
+      waiting.at(-1)(sky([]));
+      await page.settle();
+      assert.equal(page.said().state, 'clear');
+    });
+  }
 });
 
 test('a landing seen braking is still one when the runways come', async (t) => {
