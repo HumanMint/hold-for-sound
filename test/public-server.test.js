@@ -603,6 +603,19 @@ test('places within 160 m share one answer, and its next one; an answer never sa
   assert.equal(await up.count(), before + 4);
 });
 
+test('an answer shared by a neighbour comes with the same weather, asked for once', async (t) => {
+  const up = await upstream(t, (url) => url.includes('/v1/forecast')
+    ? Response.json({ hourly: { time: [0], temperature_2m: [Number(new URL(url).searchParams.get('latitude'))] } })
+    : Response.json({ ac: [], now: Date.now() }));
+  const s = await server(t, { ...up.env, TEST_WEATHER: '1' });
+  const ask = async (lat) => JSON.parse((await s.request(`/api/aircraft?lat=${lat}&lon=-118`, { 'cf-connecting-ip': '192.0.2.8' })).body).weather;
+  let own = null;
+  for (let i = 0; i < 100 && !own; i++) { own = await ask(34); if (!own) await new Promise((done) => setTimeout(done, 50)); }
+  assert.equal(own.temperature_2m, 34);
+  assert.deepEqual(await ask(34.001), own, 'none, or its own, would say the answer was a neighbour\'s');
+  assert.equal(await up.count(), 2, 'one flight request and one for the weather');
+});
+
 test('a provider reset delay longer than a day is held to a day', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'hfs-reset-'));
   t.after(() => rm(dir, { recursive: true, force: true }));

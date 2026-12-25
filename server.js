@@ -357,9 +357,7 @@ function aircraft(lat, lon) {
         kept.fresh = kept.was.every * 1000;
         data.until = kept.at + kept.fresh;
       }
-      // `dst` and `dir` are measured from the place asked about, which may be somebody else's: not passed on.
-      const ac = data.ac.map(({ dst, dir, ...row }) => row);
-      return { ...data, ac, every: kept.fresh / 1000 }; // the page trusts a longer-kept answer longer (status.js)
+      return { ...data, every: kept.fresh / 1000 }; // the page trusts a longer-kept answer longer (status.js)
     });
     recent.set(key, hit = kept);
   }
@@ -604,7 +602,8 @@ async function handle(req, res) {
       // age: seconds since the feed took this snapshot. The page uses it to refuse old data and to
       // allow for the delay; a feed that gives no time is taken at its word.
       // left: in public, seconds until this place's next answer. The page need not ask before (feed.js).
-      return json(200, { ...data, left: until && Math.max(0, (until - Date.now()) / 1000), weather: replay ? null : weather(lat, lon), age: now ? Math.max(0, (Date.now() - now) / 1000) : 0 });
+      // The weather is the place's that answered: its own would say, by coming later, that the answer was a neighbour's.
+      return json(200, { ...data, left: until && Math.max(0, (until - Date.now()) / 1000), weather: replay ? null : weather(...answering(lat.toFixed(3), lon.toFixed(3)).split(',')), age: now ? Math.max(0, (Date.now() - now) / 1000) : 0 });
     }
     if (url.pathname === '/api/sharing') {
       if (req.method === 'DELETE') {
