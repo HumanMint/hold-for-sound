@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { read } from '../log.js';
+import { feedResponse } from '../public/feed.js';
 
 // Every test server answers the runway table from TEST_RUNWAYS (none, unless a test gives some).
 const RUNWAYS = new URL('fixtures/runways.mjs', import.meta.url).pathname;
@@ -199,6 +200,61 @@ test('provider throttling pauses every location including queued requests, then 
   const reset = await request('/api/aircraft?lat=39&lon=-118', { 'cf-connecting-ip': '192.0.2.9' }); // a sixth place: another client
   assert.equal(reset.status, 429);
   assert.equal(reset.headers['retry-after'], '60', 'success resets the backoff');
+});
+
+test('an outage pauses the provider from its third failure, a minute at most, and never as busy or out of quota', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'hfs-outage-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const [clock, calls, down, mock, state] = ['clock', 'calls', 'down', 'fetch.mjs', 'state'].map((name) => join(dir, name));
+  await writeFile(clock, '0');
+  await writeFile(calls, '');
+  await writeFile(down, '');
+  await writeFile(mock, `import { readFileSync, appendFileSync, existsSync } from 'node:fs';
+    const realNow = Date.now; Date.now = () => realNow() + Number(readFileSync(${JSON.stringify(clock)}, 'utf8'));
+    const wait = setTimeout; globalThis.setTimeout = (fn, ms, ...rest) => wait(fn, Math.min(ms, 1), ...rest);
+    globalThis.fetch = async () => {
+      appendFileSync(${JSON.stringify(calls)}, 'call\\n');
+      return existsSync(${JSON.stringify(down)}) ? new Response('', { status: 502 }) : Response.json({ ac: [], now: Date.now() });
+    };`);
+  const { request } = await server(t, { REPLAY: '', STATE_DIR: state, NODE_OPTIONS: `--import=${mock}` });
+  const count = async () => (await readFile(calls, 'utf8')).trim().split('\n').filter(Boolean).length;
+  const ask = async (s, ...lats) => {
+    await writeFile(clock, String(s * 1000));
+    return Promise.all(lats.map((lat) => request(`/api/aircraft?lat=${lat}&lon=-118`)));
+  };
+  // Three places failing together are one failure, and the first two are tried again as ever.
+  for (const [s, ...lats] of [[0, 34, 35, 36], [11, 34], [22, 34]]) {
+    for (const res of await ask(s, ...lats)) {
+      assert.equal(res.status, 502);
+      assert.equal(res.headers['retry-after'], undefined);
+    }
+  }
+  assert.equal(await count(), 5, 'every one of them was asked for');
+  for (const res of await ask(23, 35, 36)) {
+    assert.equal(res.status, 503);
+    assert.ok(Number(res.headers['retry-after']) > 0 && Number(res.headers['retry-after']) <= 20, res.headers['retry-after']);
+    assert.equal(JSON.parse(res.body).code, undefined);
+    await assert.rejects(feedResponse(new Response(res.body, res)), { message: 'Flight-data service is unavailable. Retrying automatically.' });
+  }
+  assert.equal(await count(), 5, 'the pause holds for every place');
+  const saved = JSON.parse(await readFile(join(state, 'adsb-lol.json'), 'utf8'));
+  assert.deepEqual([saved.pausedUntil, saved.quota], [0, false], 'a restart asks again');
+  for (let s = 25; s < 3600; s += 5) await ask(s, 34);
+  const hour = await count();
+  assert.ok(hour >= 50 && hour <= 66, `${hour} in an hour of outage`);
+  await rm(down);
+  let s = 3600;
+  while ((await ask(s, 34))[0].status !== 200) s += 5;
+  assert.ok(s <= 3665, `seen ${s - 3600} s after the provider is back`);
+  // That success clears the count: the next failure is a first one.
+  await writeFile(down, '');
+  const before = await count();
+  for (const after of [1, 12]) assert.equal((await ask(s + after, 35))[0].status, 502);
+  assert.equal(await count(), before + 2);
+  // Failures from before a while in which nobody asked do not count.
+  for (const after of [24, 400, 411]) assert.equal((await ask(s + after, 35))[0].status, 502);
+  assert.equal((await ask(s + 422, 35))[0].status, 502);
+  assert.equal((await ask(s + 433, 35))[0].status, 503);
 });
 
 test('a malformed successful upstream response never becomes an empty fresh sky', async (t) => {
@@ -658,7 +714,8 @@ test('an adsb.lol request whose time cannot be saved is not made, and saving is 
   assert.equal((await s.request('/api/aircraft?lat=34&lon=-118', me)).status, 200);
   await chmod(state, 0o500); // nothing can be written in it
   try {
-    for (const lat of [35, 36]) {
+    for (const lat of [35, 36, 37]) { // apart, so they would pause a provider that failed them
+      await up.at((lat - 34) * 11_000);
       const refused = await s.request(`/api/aircraft?lat=${lat}&lon=-118`, me);
       assert.equal(refused.status, 503, 'unavailable, not answered');
       assert.equal(JSON.parse(refused.body).error, 'Data service unavailable. Try again shortly.');
@@ -669,10 +726,10 @@ test('an adsb.lol request whose time cannot be saved is not made, and saving is 
   }
   assert.equal(await up.count(), 1, 'no request that could not be saved');
   assert.equal(said.match(/adsb\.lol budget cannot be saved/g)?.length, 1, 'said once');
-  assert.equal((await s.request('/api/aircraft?lat=37&lon=-118', me)).status, 200, 'saving works again');
+  assert.equal((await s.request('/api/aircraft?lat=38&lon=-118', me)).status, 200, 'saving works again');
   await stop(s);
   s = await server(t, env);
-  assert.equal((await s.request('/api/aircraft?lat=38&lon=-118', me)).status, 429, 'the restart remembers both requests');
+  assert.equal((await s.request('/api/aircraft?lat=39&lon=-118', me)).status, 429, 'the restart remembers both requests');
   assert.equal(await up.count(), 2);
 });
 
