@@ -2,9 +2,9 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
-// login.html as written is what follows a wrong password. The first visit gets it without that line.
+// login.html as written is what follows a wrong password. The first visit gets it without that line and what points at it.
 const WRONG = readFileSync(new URL('login.html', import.meta.url), 'utf8');
-const LOGIN = WRONG.replace(/ *<p id="wrong">.*\n/, '');
+const LOGIN = WRONG.replace(/ *<p id="wrong">.*\n/, '').replace(' aria-describedby="wrong"', '');
 // Sent with the cookie once the password is right. The server can't see the path it is published
 // under, so the page itself goes to its own address, without the key and ending in a slash.
 const HEAD = '<!doctype html><meta charset="utf-8"><meta name="robots" content="noindex, nofollow"><title>Hold for Sound</title>';

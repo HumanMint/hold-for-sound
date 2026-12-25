@@ -38,7 +38,7 @@ h1 { font: 800 1.25rem / 1 var(--font); white-space: nowrap; }
 #where { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 600; }
 #levels { color: var(--ink-2); min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 button { min-height: 2.75rem; padding: 0.625rem 1rem; font: inherit; line-height: 1.25; font-weight: 600; color: var(--bg); background: var(--ink); border: 1px solid transparent; border-radius: var(--radius); cursor: pointer; touch-action: manipulation; }
-button.quiet { color: var(--ink); background: none; border-color: var(--line); }
+button.quiet { color: var(--ink); background: none; border-color: var(--edge); }
 /* The top line's buttons, at the right: the sharing marks (share.js), the crew link, and the settings. */
 .actions { flex: none; display: flex; align-items: center; gap: 0.5rem; font-size: var(--text-s); }
 .actions svg { display: none; width: 1.5rem; height: 1.5rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
@@ -77,12 +77,12 @@ input[type='text'], input[type='email'], select, textarea { width: 100%; min-wid
 .examples button.quiet { width: 100%; padding: 0.625rem 0.75rem; text-align: left; font-size: var(--text-s); }
 .examples button span { display: block; margin-top: 0.125rem; color: var(--ink-2); font-weight: 400; }
 #site { color: var(--ink-2); font-size: var(--text-s); overflow-wrap: anywhere; }
-#site a { display: inline-block; padding-block: 0.5rem; }
+#site a { display: block; width: max-content; padding-block: 0.7rem; }
 #site:empty { display: none; }
 fieldset { border: 0; min-width: 0; }
 legend { padding: 0; margin-bottom: 0.625rem; }
 .choices { display: grid; gap: 0.5rem; }
-.choices label { position: relative; display: block; min-height: 3rem; padding: 0.625rem 0.75rem 0.625rem 2.5rem; border: 1px solid var(--line); border-radius: var(--radius); cursor: pointer; }
+.choices label { position: relative; display: block; min-height: 3rem; padding: 0.625rem 0.75rem 0.625rem 2.5rem; border: 1px solid var(--edge); border-radius: var(--radius); cursor: pointer; }
 .choices input { position: absolute; left: 0.75rem; top: 0.875rem; margin: 0; width: 1rem; height: 1rem; accent-color: var(--accent); }
 .choices label span { display: block; font-weight: 400; color: var(--ink-2); }
 .choices label:has(:checked) { border-color: var(--accent); outline: 1px solid var(--accent); }
@@ -106,9 +106,10 @@ input[type='range'] { display: block; width: 100%; min-height: 2.75rem; margin: 
 /* The footer's links: text links, then the contact form and the version as two small buttons, which
    wrap together onto a line of their own on a narrow screen. */
 footer .links { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; max-width: none; }
+footer .links > a { display: inline-flex; align-items: center; min-height: 2.75rem; }
 footer .pills { display: inline-flex; gap: 0.5rem; }
 footer a { white-space: nowrap; }
-footer .pill, footer .contact-open { display: inline-flex; align-items: center; min-height: 2rem; padding: 0.25rem 0.625rem; font: inherit; font-weight: 600; color: var(--ink); text-decoration: none; background: none; border: 1px solid var(--line); border-radius: var(--radius); }
+footer .pill, footer .contact-open { display: inline-flex; align-items: center; min-height: 2.75rem; padding: 0.25rem 0.75rem; font: inherit; font-weight: 600; color: var(--ink); text-decoration: none; background: none; border: 1px solid var(--edge); border-radius: var(--radius); }
 @media (max-width: 47.99rem) {
   dialog { padding: 1.25rem; }
   .dialog-heading { margin-bottom: 1.5rem; }
@@ -262,8 +263,8 @@ h3 { font-size: var(--text-s); font-weight: 700; margin-top: 1.25rem; padding-bo
 .rows li { border-bottom: 1px solid var(--line); }
 .rows button {
   display: grid;
-  grid-template-columns: 4.5rem minmax(0, 1fr);
-  grid-template-areas: 'when who' 'lasts doing' '. heard';
+  grid-template-columns: 4.5rem minmax(0, 1fr) auto;
+  grid-template-areas: 'when who cue' 'lasts doing doing' '. heard heard';
   column-gap: 0.75rem;
   width: 100%;
   padding: 0.625rem 0.5rem;
@@ -276,6 +277,9 @@ h3 { font-size: var(--text-s); font-weight: 700; margin-top: 1.25rem; padding-bo
   cursor: pointer;
 }
 .rows button:focus-visible { outline-offset: -3px; }
+/* A row opens: a small chevron, turned over while it is open. */
+.rows button::after { content: ''; grid-area: cue; align-self: center; width: 0.5rem; height: 0.5rem; margin: 0 0.25rem 0.25rem 0; border: solid var(--ink-2); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.rows [aria-expanded='true']::after { margin-bottom: -0.25rem; transform: rotate(-135deg); }
 @media (hover: hover) {
   .rows button:hover { background: color-mix(in srgb, var(--panel) 55%, transparent); }
 }
@@ -300,7 +304,7 @@ h3 { font-size: var(--text-s); font-weight: 700; margin-top: 1.25rem; padding-bo
    moves up into that line. They line up under the aircraft's name, in two columns where the list is
    wide enough. */
 .rows .selected .doing { display: none; }
-.rows .selected button { grid-template-areas: 'when who' 'lasts heard'; }
+.rows .selected button { grid-template-areas: 'when who cue' 'lasts heard heard'; }
 .facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr)); gap: 0 1rem; margin: 0; padding: 0 0.5rem 0.625rem 0.75rem; font-size: var(--text-s); line-height: 1.3; }
 .rows li:not(.selected) .facts { display: none; }
 .facts div { display: grid; grid-template-columns: 6.25rem minmax(0, 1fr); gap: 0 0.5rem; }
@@ -317,16 +321,16 @@ h3 { font-size: var(--text-s); font-weight: 700; margin-top: 1.25rem; padding-bo
   mask: repeating-linear-gradient(90deg, #000 0 calc(12.5% - 2px), transparent 0 12.5%);
 }
 @container (min-width: 34rem) {
-  .rows button { grid-template-columns: 4.5rem minmax(0, 1fr) auto; grid-template-areas: 'when who heard' 'lasts doing heard'; }
+  .rows button { grid-template-columns: 4.5rem minmax(0, 1fr) auto auto; grid-template-areas: 'when who heard cue' 'lasts doing heard cue'; }
   .heard { flex-direction: column; align-items: flex-end; margin-top: 0; font-size: inherit; }
   .sure { font-size: var(--text-s); }
-  .rows .selected button { grid-template-areas: 'when who heard' 'lasts . heard'; }
+  .rows .selected button { grid-template-areas: 'when who heard cue' 'lasts . heard cue'; }
 }
 @container (min-width: 26rem) {
   .facts { padding-left: 6rem; } /* under the name: the time column's 4.5rem, the gap, and the button's edge and padding */
 }
-/* Old data: the rows are left as they were, greyed so they don't read as live. */
-main:has(#status[data-stale]) .traffic { opacity: 0.45; }
+/* Old data: the rows are left as they were, all in grey so they don't read as live, and still readable. */
+main:has(#status[data-stale]) .traffic { --ink: var(--ink-2); color: var(--ink); }
 
 /* Notifications: a running log, newest first. The mark repeats the banner's shapes. */
 #log { list-style: none; font-size: var(--text-s); }

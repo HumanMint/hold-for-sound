@@ -17,7 +17,7 @@ test('without the cookie the page is a login page and the API is a 401', () => {
     assert.equal(login.ok, false);
     assert.equal(login.status, 401);
     assert.match(login.body, /<form method="post">/);
-    assert.doesNotMatch(login.body, /id="wrong"/); // nothing was tried, so nothing was wrong
+    assert.doesNotMatch(login.body, /"wrong"/); // nothing was tried, so nothing was wrong, and nothing points at it
     assert.match(login.body, /name="robots" content="noindex, nofollow"/);
 
     const api = admit({ path: '/api/aircraft', cookies });
@@ -122,7 +122,7 @@ test('nothing is served without access but what the login page loads, and the no
   const links = loads('../login.html');
   const fonts = [...readFileSync(new URL('../public/theme.css', import.meta.url), 'utf8').matchAll(/url\(([^)]+)\)/g)].map((m) => `/${m[1]}`);
   assert.deepEqual(open.sort(), [...new Set([...links, ...loads('../public/about.html'), ...fonts, '/about.html'])].sort());
-  assert.deepEqual(links.sort(), ['/icon.svg', '/theme.css']);
+  assert.deepEqual(links.sort(), ['/about.html', '/icon.svg', '/theme.css']);
   for (const path of open) assert.equal(admit({ path }).ok, false); // served, but not counted as having access
 });
 
