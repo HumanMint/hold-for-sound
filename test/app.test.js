@@ -159,3 +159,45 @@ test('a crew link with other settings for the same set is worked out at once, wi
   await page.settle();
   assert.equal(page.said().state, 'hold');
 });
+
+test('a tab hidden for 30 minutes stops asking and says Paused, and asks at once when shown', async (t) => {
+  const page = await open(t, { saved: saved(), answer: () => sky([]) });
+  await page.show(false);
+  await page.tick(29 * 60);
+  assert.equal(page.said().title, 'Clear 8:00+');
+  await page.tick(61);
+  const asked = page.asked.length;
+  assert.deepEqual([page.said().state, page.said().title, page.said().word, page.$('feed').textContent], ['', 'Paused', 'Paused', '']);
+  await page.tick(3600);
+  assert.equal(page.asked.length, asked);
+  assert.equal(page.said().title, 'Paused');
+  assert.ok(page.events.filter(([name]) => name === 'status').at(-1)[1].state === '' && page.events.findLast(([name]) => name === 'update')[1].dataAt === 0, 'on the map and the timeline too');
+  page.events.length = 0;
+  await page.show(true);
+  assert.equal(page.asked.length, asked + 1);
+  assert.equal(page.said().state, 'clear');
+  assert.deepEqual(page.events.map(([name]) => name), ['update', 'status'], 'nothing is said of before');
+  // Hidden for less, it goes on; and each time counts from when it was hidden.
+  await page.show(false);
+  await page.tick(1000);
+  await page.show(true);
+  await page.show(false);
+  await page.tick(1000);
+  assert.equal(page.said().state, 'clear');
+});
+
+test('a hidden tab that is listening or sharing is never paused', async (t) => {
+  const page = await open(t, { saved: saved(), answer: () => sky([]) });
+  await page.show(false);
+  for (let min = 0; min < 45; min++) {
+    await page.tick(60);
+    await page.send('hfs:heard', { demo: false });
+  }
+  assert.equal(page.said().state, 'clear');
+  await page.send('hfs:share', { id: 'abc', token: 'def' });
+  await page.tick(45 * 60);
+  assert.equal(page.said().state, 'clear');
+  await page.send('hfs:share', { id: null, token: null });
+  await page.tick(1);
+  assert.equal(page.said().word, 'Paused');
+});
