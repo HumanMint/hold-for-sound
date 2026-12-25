@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { holds, status, steady, staleAfter, STALE_MS, SETTLE_MS } from '../public/status.js';
+import { holds, status, steady, staleAfter, STALE_MS, SETTLE_MS, CONFIRM_MS } from '../public/status.js';
 
 const NOW = 1_000_000;
 // A window that starts `from` seconds from now and ends `to` seconds from now.
@@ -79,13 +79,28 @@ test('a hold that stops well before it was due is kept up for 10 s before it is 
   assert.equal(steady(status([], NOW + 12_000, NOW + 12_000), NOW + 12_000, shown).state, 'clear'); // and it stays clear
 });
 
+test('a hold that stops early is kept up until newer flight data agrees too, not only for 10 s', () => {
+  const holding = status([win('a', -10, 60)], NOW, NOW);
+  const dataAt = NOW - 1000; // the answer that dropped the aircraft, kept by the server for 10 s
+  let shown = steady(status([], NOW, dataAt), NOW, holding, dataAt);
+  assert.equal(shown.until, NOW + CONFIRM_MS);
+  shown = steady(status([], NOW + 10_500, dataAt), NOW + 10_500, shown, dataAt);
+  assert.equal(shown.state, 'hold', 'the same answer again is not a second opinion');
+  assert.equal(steady(status([], NOW + 11_000, NOW + 9000), NOW + 11_000, shown, NOW + 9000).state, 'clear');
+});
+
 test('a hold that ends on time is called clear once newer flight data agrees, and one that comes back carries on', () => {
   const holding = status([win('a', -10, 2)], NOW, NOW);
   // The data that timed its end arrived before it ended, so the first second after it is not clear yet.
   const waiting = steady(status([], NOW + 2500, NOW), NOW + 2500, holding, NOW);
   assert.deepEqual([waiting.state, waiting.checking, waiting.early], ['hold', true, false]);
   assert.equal(steady(status([], NOW + 5000, NOW + 5000), NOW + 5000, waiting, NOW + 5000).state, 'clear'); // a newer poll agrees
-  assert.equal(steady(status([], NOW + 9000, NOW), NOW + 9000, waiting, NOW).state, 'clear'); // or no poll comes: it does not wait for ever
+  assert.equal(steady(status([], NOW + 12_000, NOW + 1900), NOW + 12_000, waiting, NOW + 1900).state, 'hold'); // a poll that ran on an answer from before the end agrees to nothing
+  // Or none comes. A 10 s answer is then no longer trusted; one kept longer is, and does not hold it up for ever.
+  const last = 2500 + CONFIRM_MS;
+  assert.equal(steady(status([], NOW + last, NOW), NOW + last, waiting, NOW).state, '');
+  assert.equal(steady(status([], NOW + last - 1, NOW, staleAfter(60)), NOW + last - 1, waiting, NOW).state, 'hold');
+  assert.equal(steady(status([], NOW + last, NOW, staleAfter(60)), NOW + last, waiting, NOW).state, 'clear');
   assert.equal(steady(status([win('a', -10, 4)], NOW + 3000, NOW + 3000), NOW + 3000, waiting, NOW + 3000).checking, undefined); // it was not over
   const long = status([win('a', -10, 60)], NOW, NOW);
   const checking = steady(status([], NOW + 1000, NOW + 1000), NOW + 1000, long);
