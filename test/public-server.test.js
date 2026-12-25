@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import http from 'node:http';
 import { createHash } from 'node:crypto';
-import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { chmod, cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
@@ -13,7 +13,7 @@ import { read } from '../log.js';
 // Every test server answers the runway table from TEST_RUNWAYS (none, unless a test gives some).
 const RUNWAYS = new URL('fixtures/runways.mjs', import.meta.url).pathname;
 // Exercise the actual server and its environment, not a second copy of the request guard.
-async function server(t, extra = {}) {
+async function server(t, extra = {}, cwd = new URL('..', import.meta.url)) {
   const reserve = http.createServer();
   reserve.listen(0, '127.0.0.1');
   await once(reserve, 'listening');
@@ -25,7 +25,7 @@ async function server(t, extra = {}) {
   await new Promise((done) => statsReserve.close(done));
   await new Promise((done) => reserve.close(done));
   const child = spawn(process.execPath, ['server.js'], {
-    cwd: new URL('..', import.meta.url),
+    cwd,
     env: { ...process.env, PORT: String(port), OWNER_PORT: String(statsPort), PUBLIC_HOST: 'example.test', PASSWORD: '', LOG_DIR: '', RECEIVER: '', REPLAY: 'test/fixtures/lax.jsonl', ...extra, NODE_OPTIONS: `${extra.NODE_OPTIONS ?? ''} --import=${RUNWAYS}`.trim() },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -90,6 +90,30 @@ test('public mode keeps the stats private, refuses unconsented uploads and bound
   assert.equal((await request('/api/log', { 'cf-connecting-ip': '192.0.2.2' })).status, 200);
 });
 
+test('in public a browser keeps the files of the running release and nothing else, and they are the bytes that were hashed', async (t) => {
+  const root = new URL('..', import.meta.url).pathname;
+  const dir = await mkdtemp(join(tmpdir(), 'hfs-release-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  for (const name of await readdir(root)) if (/\.(js|html|json)$|^public$/.test(name)) await cp(join(root, name), join(dir, name), { recursive: true });
+  const { request } = await server(t, { PASSWORD: 'test', REPLAY: join(root, 'test/fixtures/lax.jsonl') }, dir);
+  const cookie = { cookie: (await request('/', {}, 'POST', undefined, 'password=test')).headers['set-cookie'][0].split(';')[0] };
+  const cache = async (path, headers = cookie) => { const { status, headers: h } = await request(path, headers); return [status, h['cache-control']]; };
+  const release = async () => /r\/([0-9a-f]{12})\/app\.js/.exec((await request('/', cookie)).body)[1];
+  const now = await release();
+  const KEPT = [200, 'private, max-age=31536000, immutable'];
+  for (const name of ['app.js', 'feed.js?v=3', 'theme.css', 'listen-worklet.js', 'fonts/barlow-semi-condensed-800.woff2']) assert.deepEqual(await cache(`/r/${now}/${name}`), KEPT, name);
+  for (const path of ['/', '/app.js', '/theme.css', '/about.html', '/r/000000000000/app.js', `/r/${now}0/app.js`, `/r/${now}/index.html`, `/r/${now}/about.html`, `/r/${now}/changes.html`]) assert.deepEqual(await cache(path), [200, 'no-store'], path);
+  assert.deepEqual(await cache(`/r/${now}/gone.js`), [404, 'no-store']);
+  assert.deepEqual(await cache(`/r/${now}/app.js`, {}), [401, 'no-store'], 'the login page is never kept as a script');
+
+  // A deploy replaces the files before the restart: nothing new is served under the old release.
+  const before = (await request(`/r/${now}/app.js`, cookie)).body;
+  await writeFile(join(dir, 'public/app.js'), '// replaced');
+  await rm(join(dir, 'public/theme.css'));
+  assert.equal((await request(`/r/${now}/app.js`, cookie)).body, before);
+  assert.equal((await request('/theme.css')).status, 200);
+  assert.equal(await release(), now);
+});
 
 test('only active opt-in permits optional activity and session writes; revocation fences pending uploads', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'hfs-consent-'));
