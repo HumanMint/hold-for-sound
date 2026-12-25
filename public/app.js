@@ -9,7 +9,7 @@ import { status, steady, staleAfter } from './status.js';
 import { locate, blocked, failed, WAIT_MS } from './locate.js';
 import { engine, shape, ENGINE_NAME } from './engine.js';
 import { details, where } from './details.js';
-import { feedResponse, retryIn, pacer, stamp, again, ageOf } from './feed.js?v=3';
+import { feedResponse, retryIn, pacer, stamp, again, ageOf, setBack } from './feed.js?v=3';
 
 const $ = (id) => document.getElementById(id);
 document.documentElement.dataset.started = ''; // boot.js: the page has started
@@ -36,7 +36,7 @@ let lastData = 0; // epoch ms the newest flight data describes: the last good po
 let every = 0; // seconds the server keeps this answer: 10 in public, a minute while the sky is quiet (cadence.js)
 let held = null; // the newest answer, and when it was asked for and came: polls run on it until the server has another (feed.js), and a changed setting is worked out from it
 let feedError = ''; // the error from the last poll, or '' if it worked
-const pace = pacer(); // when to ask for flight data again, and when the server said it may come back (feed.js)
+let pace = pacer(); // when to ask for flight data again, and when the server said it may come back (feed.js)
 let holding = false;
 let shown = null; // the status on the banner, as status.js returned it
 const warned = new Map(); // hex -> epoch ms of its last heads-up
@@ -282,9 +282,9 @@ let redo = false; // a setting has changed since the windows were worked out: re
 function work() {
   redo = false;
   const now = Date.now();
-  // The snapshot is `age` seconds old by now (the feed's own delay, and the server shares one answer
-  // for up to 4 s, 10 s in public, a minute in public while the sky is quiet), so every position is
-  // that much older than it says.
+  // The snapshot is `age` seconds old by now (the feed's own delay, its time on the way here, and the
+  // server shares one answer for up to 4 s, 10 s in public, a minute in public while the sky is quiet),
+  // so every position is that much older than it says.
   const age = ageOf(held, stamp());
   const data = { ...held.answer };
   weather = freshWeather(data.weather, now);
@@ -339,6 +339,21 @@ function rework() {
     redo = false;
     render();
   });
+}
+
+// Nothing known of the sky any more, as on a page just opened: the next answer starts afresh.
+function forget() {
+  held = weather = shown = null;
+  lastData = listedAt = every = 0;
+  holding = false;
+  windows = [];
+  taxiing = [];
+  for (const map of [known, moves, arrivingAt, inUse, warned, widened]) map.clear();
+  $('upcoming').replaceChildren();
+  $('ground').replaceChildren();
+  $('none').hidden = true;
+  $('feed').textContent = '';
+  sendUpdate({ at: Date.now(), dataAt: 0, site, env: form.env.value, floor: +form.floor.value, trim: tuned.trim, learned: tuned.floor, aircraft: [], tracks: [], windows: [], taxiing: [], weather: null });
 }
 
 // The banner: a state (hold, soon, clear, or '' for none), its word, the countdown, and two lines of
@@ -666,20 +681,7 @@ async function watch(mine, crew) {
     if (ticket !== watching) return; // a later choice owns the location, even if it answers first
     if (example) data.name = example.dataset.name;
     const moved = !site || data.lat !== site.lat || data.lon !== site.lon;
-    if (moved) {
-      weather = null;
-      held = null;
-      untune();
-      lastData = listedAt = every = 0;
-      shown = null;
-      holding = false;
-      windows = [];
-      taxiing = [];
-      for (const map of [known, moves, arrivingAt, inUse, warned, widened]) map.clear();
-      $('upcoming').replaceChildren();
-      $('ground').replaceChildren();
-      $('none').hidden = true;
-    }
+    if (moved) untune();
     site = data;
     if (crew) {
       untune();
@@ -691,7 +693,7 @@ async function watch(mine, crew) {
     save();
     showSite();
     if (moved) {
-      sendUpdate({ at: Date.now(), dataAt: 0, site, env: form.env.value, floor: +form.floor.value, trim: tuned.trim, learned: tuned.floor, aircraft: [], tracks: [], windows: [], taxiing: [], weather: null });
+      forget();
       send('hfs:select', { hex: null });
     }
     rework(); // a crew link can change the settings and not the set
@@ -829,4 +831,15 @@ else if (!useCrew && site) {
   poll();
 }
 setInterval(poll, 5000);
-setInterval(render, 1000);
+let ticked = stamp();
+setInterval(() => {
+  const now = stamp();
+  // Times from before the device's clock was set back would keep old data looking new: none is kept.
+  if (site && setBack(ticked, now)) {
+    forget();
+    pace = pacer();
+    poll();
+  }
+  ticked = now;
+  render();
+}, 1000);

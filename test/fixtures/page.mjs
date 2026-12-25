@@ -48,8 +48,9 @@ let opened = 0;
 // Opens the page on `saved` (what localStorage has under `hfs`). `answer(url)` gives each api/ request's
 // response, or a promise of one. Returns what a test needs to look at and to move.
 export async function open(t, { saved, answer }) {
-  mock.timers.enable({ apis: ['setInterval', 'setTimeout', 'Date'], now: START });
-  let ran = 0; // performance.now(), which no setting of the clock moves
+  mock.timers.enable({ apis: ['Date'], now: START });
+  let ran = 0; // performance.now(), which no setting of the clock moves, and what the intervals go by
+  const every = [];
   t.mock.method(performance, 'now', () => ran);
   const elements = new Map();
   const $ = (id) => {
@@ -77,6 +78,7 @@ export async function open(t, { saved, answer }) {
     addEventListener: win.addEventListener.bind(win),
     navigator: {},
     isSecureContext: true,
+    setInterval: (fn, ms) => every.push({ fn, ms }),
     fetch: async (url) => {
       asked.push(url);
       return answer(url);
@@ -100,14 +102,13 @@ export async function open(t, { saved, answer }) {
     async tick(seconds) {
       for (let i = 0; i < seconds; i++) {
         ran += 1000;
-        mock.timers.tick(1000);
+        mock.timers.setTime(Date.now() + 1000);
+        for (const { fn, ms } of every) if (ran % ms === 0) fn();
         await settle();
       }
     },
-    // The device's clock is set to `ms` from what it says, with no time going by.
+    // The device's clock is set `ms` on, or back, with no time going by. A sleeping device's goes on like that.
     setClock(ms) { mock.timers.setTime(Date.now() + ms); },
-    // The device sleeps: its clock goes on, and nothing else does.
-    sleep(ms) { mock.timers.setTime(Date.now() + ms); },
     async change(name, value) {
       form[name].value = value;
       for (const type of ['input', 'change']) {

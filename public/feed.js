@@ -75,8 +75,15 @@ export function again(held, now) {
   return true;
 }
 
-// How old the flight data in `held` is at `now`, in seconds.
-export const ageOf = ({ answer, got }, now) => (answer.age ?? 0) + (now.at - got.at) / 1000;
+// How old the flight data in `held` is at `now`, in seconds: what the server said it was, and all the
+// time since it was asked for, less what the server spent getting it (`took`), which it had counted. An
+// answer slow on its way, or one that came while the tablet slept, is as old as that makes it. Of the
+// two clocks the one that went further counts: performance.now() may stop while a device sleeps, and
+// Date.now() can be set back.
+export const ageOf = ({ answer, asked }, now) => (answer.age ?? 0) + Math.max(0, Math.max(now.at - asked.at, now.ran - asked.ran) / 1000 - (answer.took ?? 0));
+// Whether the device's clock was set back between two stamps: every time the page holds is then ahead
+// of the clock, and old data would look new for as long as it was set back by.
+export const setBack = (was, now) => now.at - was.at < now.ran - was.ran - SLIP_MS;
 
 export function retryIn(seconds) {
   const s = Math.max(0, Math.ceil(seconds));

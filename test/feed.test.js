@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { feedResponse, retryAfter, retryIn, wait, pacer, again, ageOf, ASK_S } from '../public/feed.js';
+import { feedResponse, retryAfter, retryIn, wait, pacer, again, ageOf, setBack, ASK_S } from '../public/feed.js';
 
 test('feed errors handle proxy HTML, malformed success and provider retry delays', async () => {
   await assert.rejects(feedResponse(new Response('<html>Bad gateway</html>', { status: 502 })),
@@ -92,8 +92,8 @@ test('the poller, every 5 s against a server paused for 6 h, asks once a minute 
 });
 
 test('a poll before the server has another answer runs on the one held, older; whatever is in doubt asks', () => {
-  // Asked for at 0, came at 1 s: 55 s left from when the server sent it, and rows 2 s old by then.
-  const answer = { ac: [{ hex: 'aaa111', seen_pos: 0.5 }], every: 60, age: 2, left: 55, weather: { at: 0 } };
+  // Asked for at 0, came at 1 s, all of it spent by the server: 55 s left then, and rows 2 s old.
+  const answer = { ac: [{ hex: 'aaa111', seen_pos: 0.5 }], every: 60, age: 2, took: 1, left: 55, weather: { at: 0 } };
   const at = (ms, ran = ms) => ({ at: 1e12 + ms, ran });
   const held = { answer, asked: at(0), got: at(1000) };
   assert.deepEqual([again(held, at(5000)), ageOf(held, at(5000))], [true, 6]);
@@ -109,6 +109,18 @@ test('a poll before the server has another answer runs on the one held, older; w
   assert.equal(again({ ...held, got: at(-500, 100) }, at(300, 900)), false, 'the clock went back a little while it was on its way');
   assert.equal(again(held, at(30_000, 10_000)), false, 'the page slept, or its clock went forward');
   assert.equal(again(held, at(10_000, 30_000)), false, 'its clock went back');
+});
+
+test('time on the way counts as age, whatever the clocks did meanwhile', () => {
+  const at = (ms, ran = ms) => ({ at: 1e12 + ms, ran });
+  const held = (got, took = 0.3) => ({ answer: { ac: [], age: 2, took }, asked: at(0), got });
+  assert.equal(ageOf(held(at(400)), at(300)), 2, 'all of it the server at work: already in its age');
+  assert.equal(ageOf(held(at(21_300)), at(21_300)), 23, '21 s on its way');
+  assert.equal(ageOf(held(at(60_300, 300)), at(60_300, 300)), 62, 'asleep for a minute of it');
+  assert.equal(ageOf(held(at(-599_000, 1300)), at(-599_000, 1300)), 3, 'the clock set back 10 min meanwhile');
+  assert.equal(ageOf(held(at(1000), 1.4), at(1000)), 2, 'never younger than the server said');
+  assert.equal(ageOf({ answer: {}, asked: at(0), got: at(0) }, at(5000)), 5);
+  assert.deepEqual([at(1000), at(3_600_000, 1000), at(-1000, 1000), at(400, 1000)].map((now) => setBack(at(0), now)), [false, false, true, false], 'on time, asleep, set back, drifting');
 });
 
 test('running on held answers, pages get each new one on the same poll as when they always asked', () => {
