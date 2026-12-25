@@ -45,9 +45,10 @@ export function widen(audible, now, timing, kept) {
 }
 
 // The mic place or the level was changed at `now`: what is still predicted is worked out again for that,
-// so it is not kept from before. One past its own end is: only what the feed is late by is left of it.
+// so it is not kept from before. One past its own end is, when no more is left of it than the feed can be
+// late by: an end further off is from an older prediction, which the aircraft has since turned away from.
 export function resettle(kept, now) {
-  for (const [hex, k] of kept) if (k.at + k.win.endS * 1000 > now) kept.delete(hex);
+  for (const [hex, k] of kept) if (k.at + k.win.endS * 1000 > now || k.win.end - now > LATE_S * 1000) kept.delete(hex);
 }
 
 // A kept window as at `now`: its seconds counted from now, and its path's too.

@@ -35,8 +35,8 @@ let windows = []; // predicted audible windows, start/end in epoch ms
 let lastData = 0; // epoch ms the newest flight data describes: the last good poll, less the feed's own delay
 let every = 0; // seconds the server keeps this answer: 10 in public, a minute while the sky is quiet (cadence.js)
 let held = null; // the newest answer, and when it was asked for and came: polls run on it until the server has another (feed.js), and a changed setting is worked out from it
-let turns = 0; // counts the polls
-let newest = 0; // the last of them to bring an answer or a failure
+let turns = 0; // counts the polls, and each time what they brought is forgotten
+let newest = 0; // the last of them to bring an answer or a failure: any before it comes too late
 let anew = true; // the next work() is a first look: nothing is known of what the aircraft on the ground were doing
 let feedError = ''; // the error from the last poll, or '' if it worked
 let pace = pacer(); // when to ask for flight data again, and when the server said it may come back (feed.js)
@@ -288,6 +288,7 @@ async function poll() {
     feedError = '';
     pace.worked();
     work();
+    if (late()) return; // the page was paused as it was drawn
     const data = held.answer;
     $('feed').textContent = `${clock(lastData)} · ${data.ac.length} aircraft within 30 nm from ${data.source}`; // the time first: a narrow screen cuts the end
   } catch (e) {
@@ -342,7 +343,7 @@ function work() {
   remember(moves, data.ac, now);
   // First look: aircraft already on the ground may have just landed, so count them as arriving 3 min ago.
   // That holds back taxi warnings for them for a while without hiding a takeoff.
-  if (anew) for (const ac of data.ac) if (ac.alt_baro === 'ground') arrivingAt.set(ac.hex, now - 180_000);
+  if (anew) for (const ac of data.ac) if (ac.alt_baro === 'ground') arrivingAt.set(ac.hex, Math.max(arrivingAt.get(ac.hex) ?? 0, now - 180_000));
   anew = false;
   arrivals(arrivingAt, moves, data.ac, now); // one braking on the runway has landed, though its approach was not seen
   const sinceArriving = (ac) => now - (arrivingAt.get(ac.hex) ?? 0);
@@ -394,6 +395,8 @@ function rework() {
 
 // Nothing known of the sky any more, as on a page just opened: the next answer starts afresh.
 function forget() {
+  newest = ++turns; // whatever is still on its way was asked for before this
+  if (pace.due(Date.now())) feedError = ''; // and its time to ask again has come: that is no news
   held = weather = shown = null;
   lastData = listedAt = every = 0;
   holding = false;
@@ -701,6 +704,7 @@ document.addEventListener('hfs:tune', (e) => {
   }
   save();
   showSetup();
+  resettle(widened, Date.now());
   rework();
 });
 // Quiet evidence applies at once; its expiry restores predictions even if audio stops arriving.

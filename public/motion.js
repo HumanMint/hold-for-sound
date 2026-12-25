@@ -93,7 +93,7 @@ export function motion(list) {
 export function arrivals(arrivingAt, history, rows, now) {
   for (const ac of rows) {
     const m = motion(history.get(ac.hex));
-    const climbing = ac.alt_baro !== 'ground' && (ac.baro_rate ?? ac.geom_rate) > 0;
+    const climbing = ac.alt_baro !== 'ground' && (ac.baro_rate > 0 || ac.geom_rate > 0);
     if (m?.surging) arrivingAt.delete(ac.hex);
     else if ((m?.slowing && !climbing) || (ac.category === 'A7' && typeof ac.alt_baro === 'number')) arrivingAt.set(ac.hex, now);
   }

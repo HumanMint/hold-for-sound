@@ -77,7 +77,7 @@ export function follow(known, rows, now, site, optsFor, age = 0) {
       waiting(ac, win, CAP_S - ac.seen_pos);
       continue;
     }
-    known.set(ac.hex, { ac, at: now, ...due(win, CAP_S - (ac.seen_pos ?? 0)) });
+    known.set(ac.hex, { ac, at: now, landed: !!track.rollout, ...due(win, CAP_S - (ac.seen_pos ?? 0)) });
     tracks.push({ ...track, ...mark(ac) });
     if (win) windows.push({ ...win, ...mark(ac) });
   }
@@ -93,6 +93,7 @@ export function follow(known, rows, now, site, optsFor, age = 0) {
       continue;
     }
     const opts = { ...optsFor(ac), maxAge: Infinity };
+    if (last.landed) opts.landed = true; // however long ago by now: only a new report can have it take off again
     const [track, win] = predictAt(ac, site, opts, [-Infinity, opts.floor]);
     if (track?.phase === 'lined up on') {
       waiting(ac, win, left);
@@ -101,7 +102,7 @@ export function follow(known, rows, now, site, optsFor, age = 0) {
     if (!win || win.startS >= left) {
       // Nothing to hear of it that can be trusted, with the settings as they are: they may be changed, or
       // the slider be on its way through, so its row is kept for as long as an estimate may rest on it.
-      known.set(hex, { ac: last.ac, at: last.at });
+      known.set(hex, { ac: last.ac, at: last.at, landed: last.landed });
       continue;
     }
     Object.assign(last, due(win, left));
