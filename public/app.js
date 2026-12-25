@@ -3,7 +3,7 @@ import { freshWeather } from './weather.js';
 import { parse as crewParse, link as crewLink, matches as crewMatches } from './crew.js';
 import { follow } from './lost.js';
 import { notHeard } from './unheard.js';
-import { widen } from './widen.js';
+import { widen, resettle } from './widen.js';
 import { remember, motion, arrivals } from './motion.js';
 import { status, steady, staleAfter } from './status.js';
 import { locate, blocked, failed, WAIT_MS } from './locate.js';
@@ -36,6 +36,8 @@ let lastData = 0; // epoch ms the newest flight data describes: the last good po
 let every = 0; // seconds the server keeps this answer: 10 in public, a minute while the sky is quiet (cadence.js)
 let held = null; // the newest answer, and when it was asked for and came: polls run on it until the server has another (feed.js), and a changed setting is worked out from it
 let turns = 0; // counts the polls
+let newest = 0; // the last of them to bring an answer or a failure
+let anew = true; // the next work() is a first look: nothing is known of what the aircraft on the ground were doing
 let feedError = ''; // the error from the last poll, or '' if it worked
 let pace = pacer(); // when to ask for flight data again, and when the server said it may come back (feed.js)
 let holding = false;
@@ -141,6 +143,7 @@ function untune() {
   if (manual != null) form.floor.value = manual;
   tuned = { floor: null, trim: {} };
   timing = { offsets: {}, lag: null };
+  resettle(widened, Date.now());
   offset = 0;
   manual = null;
 }
@@ -249,12 +252,14 @@ document.addEventListener('visibilitychange', keepAwake);
 
 // Long hidden, with nobody listening through it and no session shared: nothing is asked for, and the page
 // and its title say Paused.
-let turnedAt = Date.now(); // when the page was last shown or hidden
-let heardAt = 0; // when it last listened
-document.addEventListener('hfs:heard', () => (heardAt = Date.now()));
-const paused = () => document.hidden && !shared && Date.now() - Math.max(turnedAt, heardAt) >= PAUSE_MS;
+let turnedAt = stamp(); // when the page was last shown or hidden
+let heardAt = { at: 0, ran: -Infinity }; // when it last listened
+document.addEventListener('hfs:heard', () => (heardAt = stamp()));
+// By whichever clock says longer: one stops while the device sleeps, the other can be set back.
+const since = ({ at, ran }) => Math.max(Date.now() - at, performance.now() - ran);
+const paused = () => document.hidden && !shared && Math.min(since(turnedAt), since(heardAt)) >= PAUSE_MS;
 document.addEventListener('visibilitychange', () => {
-  turnedAt = Date.now();
+  turnedAt = stamp();
   if (document.hidden) return;
   poll();
   render();
@@ -267,8 +272,8 @@ async function poll() {
   const place = site;
   const turn = ++turns;
   // One request can be slow enough for the next to be answered first. What it brings then, an answer or
-  // a failure, is older news.
-  const late = () => site !== place || turn < held?.turn;
+  // a failure, is older news. Nor is anything wanted once the page is paused.
+  const late = () => site !== place || paused() || turn < newest;
   try {
     const asked = stamp();
     // A shared session always asks: the server keeps the feed beside its log only as it answers.
@@ -277,7 +282,8 @@ async function poll() {
       if (res.status === 401) return location.reload(); // the access password changed: the server now shows its login page
       const answer = await feedResponse(res);
       if (late()) return; // nor can a request from the previous location populate the new one
-      held = { answer, asked, got: stamp(), turn };
+      held = { answer, asked, got: stamp() };
+      newest = turn;
     }
     feedError = '';
     pace.worked();
@@ -288,6 +294,7 @@ async function poll() {
     if (late()) return;
     if (held) held.answer = { ...held.answer, left: 0 }; // still what a changed setting is worked out from, but the next poll asks
     if (e.name === 'AbortError') return; // sharing went off while it was asking: the next poll asks again
+    newest = turn;
     if (held) held.answer.weather = null;
     clearWeather();
     pace.failed(e.retryAfter, Date.now());
@@ -312,9 +319,8 @@ async function findRunways() {
   }
   rolls = { key: '', list: [] };
   save();
-  const fresh = Date.now() - lastData <= staleAfter(every);
-  lastData = 0; // a first look again: an aircraft now on the ground may have landed with nobody to see it
-  if (fresh) work();
+  anew = true; // an aircraft now on the ground may have landed with nobody to see it
+  if (Date.now() - lastData <= staleAfter(every)) work();
 }
 
 // Works out what will be heard from the newest answer, with the set and the settings as they are now,
@@ -334,9 +340,10 @@ function work() {
   every = data.every ?? 0;
   data.ac = data.ac.map((ac) => (ac.seen_pos == null ? ac : { ...ac, seen_pos: ac.seen_pos + age })); // not in place: `held` is run on again
   remember(moves, data.ac, now);
-  // First poll: aircraft already on the ground may have just landed, so count them as arriving 3 min ago.
+  // First look: aircraft already on the ground may have just landed, so count them as arriving 3 min ago.
   // That holds back taxi warnings for them for a while without hiding a takeoff.
-  if (!lastData) for (const ac of data.ac) if (ac.alt_baro === 'ground') arrivingAt.set(ac.hex, now - 180_000);
+  if (anew) for (const ac of data.ac) if (ac.alt_baro === 'ground') arrivingAt.set(ac.hex, now - 180_000);
+  anew = false;
   arrivals(arrivingAt, moves, data.ac, now); // one braking on the runway has landed, though its approach was not seen
   const sinceArriving = (ac) => now - (arrivingAt.get(ac.hex) ?? 0);
   const opts = (ac) => ({
@@ -390,6 +397,7 @@ function forget() {
   held = weather = shown = null;
   lastData = listedAt = every = 0;
   holding = false;
+  anew = true;
   windows = [];
   taxiing = [];
   for (const map of [known, moves, arrivingAt, inUse, warned, widened]) map.clear();
@@ -666,6 +674,7 @@ form.addEventListener('input', (e) => {
     untune();
     form.floor.value = ENVIRONMENTS[form.env.value].floor;
   }
+  if (e.target.name === 'floor') resettle(widened, Date.now());
   if (e.target.name === 'floor' && tuned.floor != null) {
     offset = form.floor.value - tuned.floor;
     if (tuned.early) manual = +form.floor.value;

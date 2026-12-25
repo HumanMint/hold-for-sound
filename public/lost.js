@@ -57,9 +57,9 @@ export function follow(known, rows, now, site, optsFor, age = 0) {
   // the estimate has left.
   const due = (win, left) => win && { win, from: now + win.startS * 1000, until: now + Math.min(win.endS, left + UNSURE_S) * 1000 };
   // Lined up and lost, with `left` seconds until its position is CAP_S old: if its takeoff would be
-  // heard (`win`), an `unsure` window from now until then, with no path and no track; else it is forgotten.
+  // heard (`win`), an `unsure` window from now until then, with no path and no track; else nothing.
   const waiting = (ac, win, left) => {
-    if (!win) return known.delete(ac.hex);
+    if (!win) return known.set(ac.hex, { ac, at: now });
     known.set(ac.hex, { ac, at: now, win, from: now, until: now + left * 1000 }); // and nothing is left when it runs out
     windows.push({ ...win, startS: 0, endS: left, path: [], unsure: true, ...mark(ac) });
   };
@@ -99,7 +99,9 @@ export function follow(known, rows, now, site, optsFor, age = 0) {
       continue;
     }
     if (!win || win.startS >= left) {
-      known.delete(hex); // nothing left to hear of it, or nothing that can still be trusted
+      // Nothing to hear of it that can be trusted, with the settings as they are: they may be changed, or
+      // the slider be on its way through, so its row is kept for as long as an estimate may rest on it.
+      known.set(hex, { ac: last.ac, at: last.at });
       continue;
     }
     Object.assign(last, due(win, left));
