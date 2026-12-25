@@ -120,7 +120,7 @@ const send = (name, detail) => document.dispatchEvent(new CustomEvent(name, { de
 let tuned = { floor: null, trim: {} };
 let audibility = null; // ephemeral microphone evidence, expires after two seconds
 let timing = { offsets: {}, lag: null }; // how late the feed has been running here (hfs:timing)
-const widened = new Map(); // hex -> the last window widened by it, kept to its widened end (widen.js)
+let widened = {}; // for each mic place, hex -> the last window widened by it, kept to its widened end (widen.js)
 let offset = 0;
 let manual = null;
 let crewLevel = null; // linked manual level, awaiting this device's first learned floor
@@ -328,7 +328,6 @@ async function findRunways() {
 // and shows it. Only this does: for poll(), and for rework() when a setting has changed, which cannot
 // wait for the next answer, since there may be none (the provider paused or failing). The answer keeps
 // its own time, so working it out again never makes it look any newer.
-let workedFor = ''; // the mic place and levels the windows were last worked out for
 let redo = false; // a setting has changed since the windows were worked out: render() waits for them
 function work() {
   redo = false;
@@ -363,9 +362,7 @@ function work() {
   const { tracks, windows: audible } = follow(known, data.ac, now, site, opts, age);
   // Where the microphone has heard the feed run early or late, the window opens earlier or closes
   // later by as much, and a widened end stands once announced (widen.js).
-  const setting = JSON.stringify([form.env.value, form.floor.value, tuned.trim]);
-  windows = widen(audible, now, timing, widened, setting !== workedFor);
-  workedFor = setting;
+  windows = widen(audible, now, timing, (widened[form.env.value] ??= new Map()));
   for (const use of tracks) {
     // An estimate counts here too: an aircraft lost on final that turns up on the runway has landed.
     if (use.phase === 'landing on' && !use.rollout) arrivingAt.set(use.hex, now); // the approach, not the rollout after it
@@ -405,7 +402,8 @@ function forget() {
   anew = true;
   windows = [];
   taxiing = [];
-  for (const map of [known, moves, arrivingAt, inUse, warned, widened]) map.clear();
+  for (const map of [known, moves, arrivingAt, inUse, warned]) map.clear();
+  widened = {};
   $('upcoming').replaceChildren();
   $('ground').replaceChildren();
   $('none').hidden = true;

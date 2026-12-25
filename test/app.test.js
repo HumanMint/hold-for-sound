@@ -329,19 +329,22 @@ test('a slow answer does not hide a failure since', async (t) => {
   assert.equal(n, asked, 'and the provider is still left alone');
 });
 
-test('a widened hold ends once the mic place, the slider or what is learned makes its aircraft inaudible', async (t) => {
-  for (const quieter of [(page) => page.change('env', 'stage'), (page) => page.change('floor', '65'), (page) => page.send('hfs:tune', { floor: 65, trim: {} })]) {
-    await t.test(async (t) => {
-      const page = await open(t, { saved: { ...saved(), floor: '20' }, answer: () => sky([jet(0, { alt_baro: 20_000, gs: 300 })]) });
-      await page.send('hfs:timing', { offsets: {}, lag: 15 });
-      await page.tick(5);
-      assert.equal(page.said().what, 'until it is quiet');
-      await quieter(page);
-      assert.equal(page.said().what, 'checking it is quiet');
-      await page.tick(20);
-      assert.equal(page.said().state, 'clear');
-    });
-  }
+test('a widened hold belongs to its mic place: gone on a soundstage, there again outdoors', async (t) => {
+  const high = { ...saved(), floor: '20' };
+  const page = await open(t, { saved: high, answer: () => sky([jet(0, { alt_baro: 20_000, gs: 300 })]) });
+  const end = () => page.events.findLast(([name]) => name === 'update')[1].windows[0]?.end;
+  await page.send('hfs:timing', { offsets: {}, lag: 15 });
+  await page.tick(5);
+  const announced = end();
+  await page.change('env', 'stage');
+  assert.deepEqual([page.said().what, end()], ['checking it is quiet', undefined]);
+  await page.send('hfs:timing', { offsets: {}, lag: 0 });
+  await page.change('env', 'outdoors');
+  await page.change('floor', '20');
+  assert.deepEqual([page.said().what, end()], ['until it is quiet', announced]);
+  await page.change('env', 'stage');
+  await page.tick(20);
+  assert.equal(page.said().state, 'clear');
 });
 
 test('what is learned while a widened hold is on never ends it early', async (t) => {
@@ -349,14 +352,15 @@ test('what is learned while a widened hold is on never ends it early', async (t)
     async (page) => { await page.send('hfs:timing', { offsets: {}, lag: 0 }); await page.send('hfs:tune', { floor: 55, trim: { A5: -2 } }); },
     async (page) => { await page.send('hfs:timing', { offsets: {}, lag: null, demo: true }); await page.send('hfs:tune', { floor: null, trim: {}, demo: true }); },
     async (page) => { page.lose(); await page.tick(5); await page.send('hfs:tune', { floor: 54, trim: {} }); },
-  ]) {
+    (page) => page.change('floor', '54'),
+  ]) for (let after = 5; after < 24; after++) {
     await t.test(async (t) => {
       const start = Date.parse('2026-12-25T12:00:00Z');
       let lost = false;
       const page = await open(t, { saved: { ...saved(), floor: '55' }, answer: () => sky(lost ? [] : over(0, start)(Date.now())) });
       page.lose = () => (lost = true);
       await page.send('hfs:timing', { offsets: {}, lag: 15 });
-      await page.tick(5);
+      await page.tick(after);
       const { end } = page.events.findLast(([name]) => name === 'update')[1].windows[0];
       await tell(page);
       while (page.now() < end - 1000) {

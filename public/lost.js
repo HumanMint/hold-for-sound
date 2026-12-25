@@ -68,19 +68,16 @@ export function follow(known, rows, now, site, optsFor, age = 0) {
     if (!located(ac, maxAge) || here.has(ac.hex)) continue;
     here.add(ac.hex);
     const opts = { ...optsFor(ac), maxAge };
-    const landed = ac.seen_pos > LOST_S + age && known.get(ac.hex)?.landed; // an old position is no news of it
-    if (landed) opts.landed = true;
     const [track, win] = predictAt(ac, site, opts, [-Infinity, opts.floor]);
     if (!track) {
-      if (landed) known.set(ac.hex, { ac, at: now, landed });
-      else known.delete(ac.hex); // reported, with nothing to predict (on the ground, say): no estimate outlives that
+      known.delete(ac.hex); // reported, with nothing to predict (on the ground, say): no estimate outlives that
       continue;
     }
     if (track.phase === 'lined up on' && ac.seen_pos > LOST_S + age) {
       waiting(ac, win, CAP_S - ac.seen_pos);
       continue;
     }
-    known.set(ac.hex, { ac, at: now, landed: landed || track.rollout, ...due(win, CAP_S - (ac.seen_pos ?? 0)) });
+    known.set(ac.hex, { ac, at: now, landed: track.rollout, ...due(win, CAP_S - (ac.seen_pos ?? 0)) });
     tracks.push({ ...track, ...mark(ac) });
     if (win) windows.push({ ...win, ...mark(ac) });
   }

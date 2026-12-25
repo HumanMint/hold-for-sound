@@ -19,8 +19,8 @@ function page(timing) {
       windows = widen(audible, at(s), timing, kept);
       return windows;
     },
-    banner(s, dataAt) {
-      shown = steady(status(windows, at(s), dataAt), at(s), shown, dataAt);
+    banner(s, polledAt) {
+      shown = steady(status(windows, at(s), polledAt), at(s), shown, polledAt);
       return shown;
     },
   };
@@ -91,32 +91,9 @@ test('an aircraft whose window turns unsure still holds to the widened end annou
   assert.equal(status(ws, at(85), at(65)).state, 'hold');
 });
 
-test('a changed setting hides what is no longer audible, and keeps what the feed is late by', () => {
-  const timing = { offsets: {}, lag: 15 };
+test('an aircraft lost before its widened window begins is one the page cannot tell about, not clear', () => {
   const kept = new Map();
-  const ends = (list) => list.map((w) => [w.hex, w.end]);
-  widen([win(60, 40, 200, { hex: 'still1' }), win(60, 40, 64, { hex: 'passed' })], at(60), timing, kept);
-  assert.deepEqual(ends(widen([], at(65), timing, kept, true)), [['passed', at(79)]], 'inaudible now, and one already past');
-  assert.deepEqual(ends(widen([], at(70), timing, kept)), [['passed', at(79)]], 'and it stays hidden');
-  // Audible again, for less long, and with nothing known of the feed any more: late by as much as it was.
-  assert.deepEqual(ends(widen([win(75, 70, 100, { hex: 'still1' })], at(75), { offsets: {} }, kept).filter((w) => w.hex === 'still1')), [['still1', at(115)]]);
-  // One the prediction let go of just before the end it last gave.
-  const ended = new Map();
-  widen([win(60, 40, 67)], at(60), timing, ended);
-  widen([], at(65), timing, ended);
-  assert.deepEqual(ends(widen([], at(65), timing, ended, true)), [['abc123', at(82)]]);
-  // One due to go on for minutes that then turned away: its old end is no lateness of the feed.
-  const turned = new Map();
-  widen([win(70, 40, 500)], at(70), timing, turned);
-  widen([win(75, 40, 78)], at(75), timing, turned);
-  assert.deepEqual(widen([], at(80), timing, turned, true), []);
-});
-
-test('a changed setting that leaves an aircraft audible leaves its announced end, whatever is known of the feed by then', () => {
-  for (const more of [{}, { lost: true }, { unsure: true }]) {
-    const kept = new Map();
-    widen([win(60, 40, 90)], at(60), { offsets: {}, lag: 15 }, kept);
-    const [w] = widen([win(65, 40, 90, more)], at(65), { offsets: {}, lag: null }, kept, true);
-    assert.equal(w.end, at(105), JSON.stringify(more));
-  }
+  widen([win(0, 110, 200)], at(0), { offsets: {}, lag: 15 }, kept); // lined up: heard nearly two minutes from now
+  const windows = widen([{ ...win(5, 5, 120), unsure: true }], at(5), { offsets: {}, lag: 15 }, kept);
+  assert.equal(status(windows, at(5), at(5)).unsure?.hex, 'abc123');
 });
