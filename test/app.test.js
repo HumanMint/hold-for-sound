@@ -35,3 +35,53 @@ test('a hold that has ended is kept up until flight data newer than its end, not
   assert.ok(update.dataAt >= due - 1000, `cleared on data ${(due - update.dataAt) / 1000} s older than the end of the hold`);
   assert.ok(clearAt - due <= 17_000, `${(clearAt - due) / 1000} s`);
 });
+
+test('a changed mic place, level or learned level is worked out at once, with the provider failing', async (t) => {
+  // An airliner overhead 6 km up: nothing on a soundstage or for a noisy set, and heard outdoors on a quiet one.
+  let up = true;
+  const high = jet(0, { alt_baro: 20_000, gs: 300 });
+  const page = await open(t, { saved: { ...saved(), env: 'stage', floor: '40' }, answer: () => (up ? sky([high]) : new Response('', { status: 503, headers: { 'retry-after': '60' } })) });
+  assert.equal(page.said().state, 'clear');
+  up = false;
+  await page.tick(6);
+  const asked = page.asked.length;
+  assert.equal(page.said().state, 'clear', 'paused, on data 6 s old');
+  const dataAt = page.events.findLast(([name]) => name === 'update')[1].dataAt;
+
+  page.events.length = 0;
+  await page.change('env', 'outdoors'); // the level goes to that place's own, 45
+  await page.change('floor', '20');
+  assert.equal(page.said().state, 'hold');
+  const updates = page.events.filter(([name]) => name === 'update').map(([, d]) => d);
+  assert.deepEqual([updates.at(-1).env, updates.at(-1).floor, updates.at(-1).weather], ['outdoors', 20, null]);
+  assert.ok(updates.every((d) => d.dataAt === dataAt), 'and the data is no newer for it');
+  assert.ok(!page.events.some(([name, d]) => name === 'status' && d.state === 'clear' ), 'never clear in between');
+  assert.equal(page.asked.length, asked, 'without asking a paused provider');
+
+  // The microphone learns that nothing under 65 dBA is noticed here, then less.
+  await page.send('hfs:tune', { floor: 65, trim: {} });
+  await page.tick(9);
+  assert.equal(page.said().what, 'checking it is quiet');
+  await page.send('hfs:tune', { floor: 20, trim: {} });
+  assert.equal(page.said().what, 'until it is quiet');
+
+  await page.tick(10);
+  assert.equal(page.said().state, '', 'the outage is still an outage');
+  await page.change('floor', '65');
+  assert.equal(page.said().word, 'No data');
+});
+
+test('a level learned from an update is worked out after the rest of the page has had that update', async (t) => {
+  const page = await open(t, { saved: saved(), answer: () => sky([jet(0, { alt_baro: 20_000, gs: 300 })]) });
+  const got = [];
+  let told = false;
+  page.doc.addEventListener('hfs:update', (e) => {
+    if (!told) page.doc.dispatchEvent(new CustomEvent('hfs:tune', { detail: { floor: 20, trim: {} } }));
+    told = true;
+    got.push(e.detail.learned);
+  });
+  page.events.length = 0;
+  await page.tick(5);
+  assert.deepEqual(got.slice(0, 2), [null, 20]);
+  assert.deepEqual(page.events.filter(([name]) => name === 'status').map(([, d]) => d.state), ['hold'], 'clear for the level before is never sent');
+});
