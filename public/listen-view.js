@@ -432,7 +432,7 @@ export const notable = (o, floor, trim = {}) => o.heard === true || o.predPeak +
 // tune() compares that with what was heard, so passes predicted on another scale would tune this one
 // wrongly: when the loudness model changes, this goes up and older passes are dropped. The input
 // chosen is kept.
-export const SCALE = 2;
+export const SCALE = 3;
 
 // The saved text, checked. Anything that is not the shape written here is left out, so a damaged or
 // hand-edited entry cannot stop the panel or reach tune(): a set needs a time and a list, and a pass

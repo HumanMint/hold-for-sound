@@ -535,6 +535,25 @@ test('beside a runway a quiet sky is asked about every 30 s: a quiet night there
   assert.ok(hour >= Math.floor(3600 / 35) && hour <= 120, `${hour} an hour`);
 });
 
+test('while an aircraft is at the end of a runway beside a place its answer serves for 4 s, counted from when it was asked for', async (t) => {
+  // A jet taxiing at the west end of RUNWAY_CSV's runway, 2 km from the place.
+  const up = await upstream(t, () => Response.json({ ac: [{ hex: 'aaa111', lat: 33.99, lon: -118.0205, alt_baro: 'ground', gs: 8, seen_pos: 0 }], now: Date.now() }));
+  const s = await server(t, { ...up.env, TEST_RUNWAYS: RUNWAY_CSV });
+  const ask = async (lat) => JSON.parse((await s.request(`/api/aircraft?lat=${lat}&lon=-118`)).body);
+  // Two places at once: the second waits 1.6 s in the line, and its 4 s start when its turn comes.
+  const both = await Promise.all([ask(34), ask(34.01)]);
+  for (const a of both) assert.ok(a.every === 4 && a.left > 3.5 && a.left <= 4, `every ${a.every}, ${a.left} s left`);
+  await up.at(1500);
+  await ask(34.01);
+  assert.equal(await up.count(), 2, 'answered from memory');
+  // The page's polls, 5 s apart, each get a new one.
+  await up.at(10_000);
+  await ask(34);
+  await up.at(15_000);
+  await ask(34);
+  assert.equal(await up.count(), 4);
+});
+
 test('a place nobody asks about is forgotten a minute after its answer runs out, ten where aircraft are on the ground', async (t) => {
   // The maintenance timer runs every 50 ms instead of every minute.
   const up = await upstream(t, () => Response.json({ ac: [{ hex: 'aaa111', lat: 33.99, lon: -118, alt_baro: 'ground', gs: 0, seen_pos: 0 }], now: Date.now() }));

@@ -43,7 +43,7 @@ All optional, as environment variables:
 
 ## How it predicts
 
-Every 5 seconds the page takes the aircraft within 30 nautical miles (in public mode it asks the server only when the last answer may have changed, and works from that one until then) and steps each one's path forward 8 minutes, estimating the loudness at the set from the aircraft's type, flight phase, direction, distance, height and the building's insulation. An aircraft is listed when that estimate rises above the warning level.
+Every 5 seconds the page takes the aircraft within 30 nautical miles (in public mode it asks the server only when the last answer may have changed, and works from that one until then) and steps each one's path forward 8 minutes, estimating the loudness at the set from the aircraft's type, flight phase, direction, distance, height and the building's insulation. An aircraft is listed when that estimate rises above the warning level. A dip under it of up to 16 seconds, as when engines are cut back after takeoff, does not end the warning; after a longer quiet a second pass gets a warning of its own (`shortcut:` the 16 seconds come from made-up takeoffs, not recordings).
 
 The microphone choices keep separate learned observations: Outdoors, Indoors (windows shut), Warehouse (a converted or lightweight stage), and Soundstage (purpose-built). Existing saved choices keep their meanings.
 
@@ -54,12 +54,14 @@ The microphone choices keep separate learned observations: Outdoors, Indoors (wi
 - On a runway, or on its centreline up to 200 m before its end: it accelerates, lifts off and climbs straight out. At 10 knots or more and speeding up, it is taken to be rolling.
 - Stopped at a holding point beside a runway end: treated like a taxiing aircraft, which may take off. For taxi guesses on a runway with no observed use, fresh 10 m wind of at least 3 m/s excludes an end with at least 2 m/s of tailwind. Observed runway use and an aircraft already lined up or rolling take priority. Calm, crosswind, missing or stale weather leaves the guess unchanged. These wind cutoffs are uncalibrated guesses (`shortcut:`); the advisory for unseen departures still covers both ends.
 - On final approach: it follows the centreline down, touches down and rolls out, quieter as it slows.
-- After landing, still fast on the runway: the rest of its rollout.
-- A helicopter: judged by its last minute of flight, with a widening spread of headings.
+- After landing, still fast on the runway: the rest of its rollout. A landing the page did not see on approach is known by its falling speed, or by a rate of descent the feed still gives; until one of those shows, it is warned of as a takeoff.
+- A helicopter: judged by its last minute of flight, with a widening spread of headings, low over a runway too.
 - Anything else: it keeps its speed, heading and climb.
 - An aircraft the feed loses is carried on from its last position for up to 2 minutes, shown as an estimate. One lost while lined up on a runway, whether the feed drops it or goes on listing an old position, can go at any moment: for those 2 minutes the page says it cannot tell, never Clear.
 
-In public mode the server asks the flight feed for a place every 10 seconds while an aircraft may matter soon (one that could come within about 10 km, or that is moving on the ground nearby), and once a minute while the sky is quiet, or every 30 seconds within 5 km of a runway; the page cannot ask faster. A quiet answer is trusted for 80 seconds (40 beside a runway), and Clear then says **Checked every 1:00** (or **0:30**): a takeoff the feed did not see on the ground can show up to that much later.
+In public mode the server asks the flight feed for a place every 10 seconds while an aircraft may matter soon (one that could come within about 10 km, or that is moving on the ground nearby), every 4 seconds while one is on the ground within 300 m of the end of a runway within 5 km and something has taxied in the last 5 minutes, and once a minute while the sky is quiet, or every 30 seconds within 5 km of a runway; the page cannot ask faster. A quiet answer is trusted for 80 seconds (40 beside a runway), and Clear then says **Checked every 1:00** (or **0:30**): a takeoff the feed did not see on the ground can show up to that much later.
+
+In requests to adsb.lol, for one place: a quiet sky costs at most 60 an hour (120 beside a runway), a busy one up to 360, and the 4-second answers up to 720 with one page open (it polls every 5 seconds) and 900 with several. Replaying two recorded sessions beside an airport cost about 450 to 470 an hour, against 280 without the 4-second answers, and showed takeoffs 0 to 1 seconds late on average instead of 3 to 6. At that rate the default 900 requests a day last about 2 hours of watching beside a busy runway.
 
 Source levels use a small table of conservative type offsets, with engine and size fallbacks. Takeoff power falls to a guessed cutback level after climbing 450 m above the runway; other climbs, descents, approaches and rollout have separate levels. Jets gain an aft lobe strongest around 130° from the nose, propellers a broadside lobe, and helicopters a descent increment. Unknown direction uses the loudest lobe. Learned per-category microphone corrections still add to these levels.
 
