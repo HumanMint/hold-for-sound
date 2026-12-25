@@ -125,6 +125,7 @@ test('braking on the runway is a landing, and speeding up there a takeoff, whate
   assert.deepEqual(landed([124, 104], { alt_baro: -50 }), [false, true], 'still reporting itself as flying');
   assert.deepEqual(landed([135, 126], { alt_baro: 50, baro_rate: 200 }), [false, false], 'climbing: it lost speed as it lifted off');
   assert.deepEqual(landed([68, 59], { alt_baro: 130, geom_rate: 200 }), [false, false]);
+  assert.deepEqual(landed([135, 126], { alt_baro: 80, baro_rate: 0, geom_rate: 500 }), [false, false]);
   // It cannot be told: one report, or a speed that hardly changes. It is no landing.
   assert.deepEqual(landed([91]), [false]);
   assert.deepEqual(landed([91, 88, 86]), [false, false, false]);

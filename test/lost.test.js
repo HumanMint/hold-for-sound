@@ -354,3 +354,13 @@ test('a jet braking on the runway when the page opens has landed: it is never ca
   const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
   assert.match(app, /remember\(moves, data\.ac, now\);[^]*arrivals\(arrivingAt, moves, data\.ac, now\);[^]*follow\(known, data\.ac,/);
 });
+
+test('a jet lost on its rollout has landed for as long as its row is kept', () => {
+  const known = new Map();
+  // Counted as landed for the first minute only, as the page counts 3 minutes from its approach.
+  const poll = (s, rows) => follow(known, rows, T0 + s * 1000, site, () => ({ ...ENVIRONMENTS.outdoors, runways, landed: s < 60 }));
+  const { tracks } = poll(0, [{ hex: 'land01', category: 'A3', alt_baro: 'ground', lat: 34, lon: lon(-4000), gs: 40, track: 90, seen_pos: 0 }]);
+  assert.deepEqual(tracks.map((w) => [w.phase, w.rollout]), [['landing on', true]]);
+  for (let s = 5; s < CAP_S + UNSURE_S; s += 5) assert.deepEqual(poll(s, []).windows.filter((w) => w.phase !== 'landing on'), [], `${s} s in`);
+  assert.equal(known.size, 0);
+});

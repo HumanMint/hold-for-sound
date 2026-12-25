@@ -329,13 +329,61 @@ test('a slow answer does not hide a failure since', async (t) => {
   assert.equal(n, asked, 'and the provider is still left alone');
 });
 
-test('a hold widened outdoors does not follow the microphone onto a soundstage', async (t) => {
-  const page = await open(t, { saved: { ...saved(), floor: '20' }, answer: () => sky([jet(0, { alt_baro: 20_000, gs: 300 })]) });
-  await page.send('hfs:timing', { offsets: {}, lag: 15 });
-  await page.tick(5);
-  assert.equal(page.said().what, 'until it is quiet');
-  await page.change('env', 'stage');
-  assert.equal(page.said().what, 'checking it is quiet');
-  await page.tick(20);
+test('a widened hold ends once the mic place, the slider or what is learned makes its aircraft inaudible', async (t) => {
+  for (const quieter of [(page) => page.change('env', 'stage'), (page) => page.change('floor', '65'), (page) => page.send('hfs:tune', { floor: 65, trim: {} })]) {
+    await t.test(async (t) => {
+      const page = await open(t, { saved: { ...saved(), floor: '20' }, answer: () => sky([jet(0, { alt_baro: 20_000, gs: 300 })]) });
+      await page.send('hfs:timing', { offsets: {}, lag: 15 });
+      await page.tick(5);
+      assert.equal(page.said().what, 'until it is quiet');
+      await quieter(page);
+      assert.equal(page.said().what, 'checking it is quiet');
+      await page.tick(20);
+      assert.equal(page.said().state, 'clear');
+    });
+  }
+});
+
+test('coming back to a paused tab shows nothing from before: no old error, and no late failure', async (t) => {
+  const down = (s) => new Response('', { status: 503, headers: { 'retry-after': `${s}` } });
+  const waiting = [];
+  let answer = () => sky([]);
+  const page = await open(t, { saved: saved(), answer: () => answer() });
+  await page.show(false);
+  await page.tick(29 * 60 + 40);
+  answer = () => down(8);
+  await page.tick(5); // refused, and asked again just before the pause
+  answer = () => new Promise((done) => waiting.push(done));
+  await page.tick(17);
+  assert.deepEqual([page.said().word, waiting.length], ['Paused', 1]);
+  await page.tick(3600);
+  await page.show(true);
+  assert.deepEqual([page.said().word, waiting.length], ['Waiting', 2]);
+  waiting[0](down(3600));
+  await page.settle();
+  await page.tick(1);
+  assert.equal(page.said().word, 'Waiting');
+  waiting[1](sky([]));
+  await page.settle();
   assert.equal(page.said().state, 'clear');
+});
+
+test('a landing seen braking is still one when the runways come', async (t) => {
+  let runways;
+  let gs = 100;
+  let east = 0;
+  const { runways: none, ...site } = saved().site;
+  const row = () => jet(0, { hex: 'brk001', lat: 34.01, lon: -118.018 + (east += gs * 0.5144 * 5) / 92_000, alt_baro: 'ground', gs, track: 90 });
+  const page = await open(t, { saved: { ...saved(), site }, answer: (url) => (url.includes('geocode') ? Response.json({ ...site, runways }) : sky([row()])) });
+  gs = 75;
+  await page.tick(5);
+  gs = 45;
+  await page.tick(5);
+  gs = 32;
+  await page.tick(45);
+  runways = [RUNWAY];
+  await page.tick(10);
+  const { tracks } = page.events.findLast(([name]) => name === 'update')[1];
+  assert.deepEqual(JSON.parse(page.store.get('hfs')).site.runways, [RUNWAY]);
+  assert.ok(tracks.every((w) => w.phase !== 'taking off from'), JSON.stringify(tracks.map((w) => w.phase)));
 });

@@ -97,4 +97,9 @@ test('a changed setting drops what is still predicted, which is worked out again
   widen([win(60, 40, 200, { hex: 'still1' }), win(60, 40, 64, { hex: 'passed' })], at(60), timing, kept);
   resettle(kept, at(65));
   assert.deepEqual(widen([], at(65), timing, kept).map((w) => [w.hex, w.end]), [['passed', at(79)]]);
+  // One due to go on for minutes that then turned away: its old end is no lateness of the feed.
+  widen([win(70, 40, 500)], at(70), timing, kept);
+  widen([win(75, 40, 78)], at(75), timing, kept);
+  resettle(kept, at(80));
+  assert.deepEqual(widen([], at(80), timing, kept), []);
 });
