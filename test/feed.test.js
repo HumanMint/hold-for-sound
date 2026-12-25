@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { feedResponse, retryAfter, retryIn, wait, pacer, again, ASK_S } from '../public/feed.js';
+import { feedResponse, retryAfter, retryIn, wait, pacer, again, ageOf, ASK_S } from '../public/feed.js';
 
 test('feed errors handle proxy HTML, malformed success and provider retry delays', async () => {
   await assert.rejects(feedResponse(new Response('<html>Bad gateway</html>', { status: 502 })),
@@ -96,19 +96,19 @@ test('a poll before the server has another answer runs on the one held, older; w
   const answer = { ac: [{ hex: 'aaa111', seen_pos: 0.5 }], every: 60, age: 2, left: 55, weather: { at: 0 } };
   const at = (ms, ran = ms) => ({ at: 1e12 + ms, ran });
   const held = { answer, asked: at(0), got: at(1000) };
-  assert.deepEqual(again(held, at(5000)), { ...answer, age: 6 });
-  assert.deepEqual(again(held, at(50_000)), { ...answer, age: 51 });
+  assert.deepEqual([again(held, at(5000)), ageOf(held, at(5000))], [true, 6]);
+  assert.deepEqual([again(held, at(50_000)), ageOf(held, at(50_000))], [true, 51]);
   assert.deepEqual(answer.ac, [{ hex: 'aaa111', seen_pos: 0.5 }], 'the rows held are as they came');
-  assert.equal(again(held, at(53_500)), null, 'counted from the start of the request, and 1.5 s early');
-  assert.equal(again(null, at(5000)), null);
-  assert.equal(again({ ...held, answer: { ...answer, left: undefined } }, at(5000)), null, 'a server that does not say');
-  assert.equal(again({ ...held, answer: { ...answer, weather: null } }, at(5000)), null, 'the weather is still to come');
-  assert.equal(again({ ...held, got: at(4500) }, at(5000)), null, 'stalled on its way: it would count as 4.5 s newer than it is');
-  assert.equal(again(held, at(-1)), null, 'before it was asked for');
-  assert.equal(again({ ...held, got: at(2000) }, at(1500, 2100)), null, 'the clock went back a little since it came: an age below its own');
-  assert.equal(again({ ...held, got: at(-500, 100) }, at(300, 900)), null, 'the clock went back a little while it was on its way');
-  assert.equal(again(held, at(30_000, 10_000)), null, 'the page slept, or its clock went forward');
-  assert.equal(again(held, at(10_000, 30_000)), null, 'its clock went back');
+  assert.equal(again(held, at(53_500)), false, 'counted from the start of the request, and 1.5 s early');
+  assert.equal(again(null, at(5000)), false);
+  assert.equal(again({ ...held, answer: { ...answer, left: undefined } }, at(5000)), false, 'a server that does not say');
+  assert.equal(again({ ...held, answer: { ...answer, weather: null } }, at(5000)), false, 'the weather is still to come');
+  assert.equal(again({ ...held, got: at(4500) }, at(5000)), false, 'stalled on its way: it would count as 4.5 s newer than it is');
+  assert.equal(again(held, at(-1)), false, 'before it was asked for');
+  assert.equal(again({ ...held, got: at(2000) }, at(1500, 2100)), false, 'the clock went back a little since it came: an age below its own');
+  assert.equal(again({ ...held, got: at(-500, 100) }, at(300, 900)), false, 'the clock went back a little while it was on its way');
+  assert.equal(again(held, at(30_000, 10_000)), false, 'the page slept, or its clock went forward');
+  assert.equal(again(held, at(10_000, 30_000)), false, 'its clock went back');
 });
 
 test('running on held answers, pages get each new one on the same poll as when they always asked', () => {
@@ -142,6 +142,6 @@ test('running on held answers, pages get each new one on the same poll as when t
   }
   // A shared session is kept by the server only as it answers, and a failure drops the answer held.
   const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
-  assert.ok(app.includes('let data = shared || held?.place !== site ? null : again(held, asked);'));
-  assert.match(app, /catch \(e\) \{\n    if \(site !== place\) return;\n    held = null;/);
+  assert.ok(app.includes('if (shared || !again(held, asked)) {'));
+  assert.match(app, /catch \(e\) \{\n    if \(site !== place\) return;\n    if \(held\) held.answer = \{ \.\.\.held\.answer, left: 0 \};/);
 });

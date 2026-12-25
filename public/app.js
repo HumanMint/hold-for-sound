@@ -9,7 +9,7 @@ import { status, steady, staleAfter } from './status.js';
 import { locate, blocked, failed, WAIT_MS } from './locate.js';
 import { engine, shape, ENGINE_NAME } from './engine.js';
 import { details, where } from './details.js';
-import { feedResponse, retryIn, pacer, stamp, again } from './feed.js?v=3';
+import { feedResponse, retryIn, pacer, stamp, again, ageOf } from './feed.js?v=3';
 
 const $ = (id) => document.getElementById(id);
 document.documentElement.dataset.started = ''; // boot.js: the page has started
@@ -34,7 +34,7 @@ let site = null; // { name, lat, lon, elevM, runways }
 let windows = []; // predicted audible windows, start/end in epoch ms
 let lastData = 0; // epoch ms the newest flight data describes: the last good poll, less the feed's own delay
 let every = 0; // seconds the server keeps this answer: 10 in public, a minute while the sky is quiet (cadence.js)
-let held = null; // the newest answer, and when it was asked for and came: polls run on it until the server has another (feed.js)
+let held = null; // the newest answer, and when it was asked for and came: polls run on it until the server has another (feed.js), and a changed setting is worked out from it
 let feedError = ''; // the error from the last poll, or '' if it worked
 const pace = pacer(); // when to ask for flight data again, and when the server said it may come back (feed.js)
 let holding = false;
@@ -59,7 +59,7 @@ document.addEventListener('hfs:share', (e) => {
 
 // The other parts of the page (map.js, listen.js) are separate modules. They never import this file;
 // everything is passed as events on `document`:
-//   hfs:update  from here after every poll. detail: { at, dataAt, staleMs, site, env, floor, trim, learned, aircraft, tracks, windows, taxiing, weather }
+//   hfs:update  from here after every poll, and when a setting changes. detail: { at, dataAt, staleMs, site, env, floor, trim, learned, aircraft, tracks, windows, taxiing, weather }
 //               `at` is the moment the paths are measured from. `dataAt` is how fresh the feed's data is
 //               (earlier than `at` when the feed is behind): nothing may look live once it is `staleMs`
 //               old (20 s, or 80 s on a quiet sky's answer kept for a minute: staleAfter() in status.js).
@@ -98,7 +98,7 @@ document.addEventListener('hfs:share', (e) => {
 //   hfs:timing  from listen.js. detail: { offsets, lag, demo }: how many seconds after (+) or before (-)
 //               its track an aircraft was heard to pass, measured from the curve of its tones (hear.js
 //               `curves`). `offsets` maps hex to that aircraft's own, and `lag` is what the last few
-//               said, for the rest (null for nothing yet). poll() below widens each audible window by
+//               said, for the rest (null for nothing yet). work() below widens each audible window by
 //               it (widen.js), to at most LATE_S: earlier starts when the sound came early, later ends
 //               when it came late, never the other way, and never a `lost` one. Not saved.
 //   hfs:audibility from listen.js. detail: { at, hexes }: current helicopters not heard after 20 s
@@ -249,72 +249,96 @@ async function poll() {
   try {
     const asked = stamp();
     // A shared session always asks: the server keeps the feed beside its log only as it answers.
-    let data = shared || held?.place !== site ? null : again(held, asked);
-    if (data) await null; // hfs:tune calls this while an update is still going out: that one finishes first
-    else {
+    if (shared || !again(held, asked)) {
       const res = await fetch(`api/aircraft?lat=${site.lat}&lon=${site.lon}${shared}`, { signal: shared ? unshare.signal : undefined, headers: shareToken ? { 'x-hfs-share': shareToken } : {} });
       if (res.status === 401) return location.reload(); // the access password changed: the server now shows its login page
-      data = await feedResponse(res);
-      if (site === place) held = { place, answer: data, asked, got: stamp() };
+      const answer = await feedResponse(res);
+      if (site !== place) return; // a request from the previous location cannot populate the new one
+      held = { answer, asked, got: stamp() };
     }
-    if (site !== place) return; // a request from the previous location cannot populate the new one
-    const now = Date.now();
-    // The snapshot is `age` seconds old by the time it gets here (the feed's own delay, and the server
-    // shares one answer for up to 4 s, 10 s in public, a minute in public while the sky is quiet), so
-    // every position is that much older than it says.
-    const age = data.age ?? 0;
-    weather = freshWeather(data.weather, now);
-    every = data.every ?? 0;
-    data = { ...data, ac: data.ac.map((ac) => (ac.seen_pos == null ? ac : { ...ac, seen_pos: ac.seen_pos + age })) }; // not in place: `held` is run on again
-    remember(moves, data.ac, now);
-    // First poll: aircraft already on the ground may have just landed, so count them as arriving 3 min ago.
-    // That holds back taxi warnings for them for a while without hiding a takeoff.
-    if (!lastData) for (const ac of data.ac) if (ac.alt_baro === 'ground') arrivingAt.set(ac.hex, now - 180_000);
-    const sinceArriving = (ac) => now - (arrivingAt.get(ac.hex) ?? 0);
-    const opts = (ac) => ({
-      loss: ENVIRONMENTS[form.env.value].loss,
-      floor: +form.floor.value,
-      runways: site.runways,
-      landed: sinceArriving(ac) < 180_000, // still rolling out or clearing the runway, not lining up
-      trim: tuned.trim,
-      motion: motion(moves.get(ac.hex)),
-      weather,
-      weatherAt: now,
-    });
-    // Every aircraft's whole path and which runway it is using, and the ones that will be heard. Both
-    // include aircraft the feed has lost for as long as their last prediction still matters.
-    const { tracks, windows: audible } = follow(known, data.ac, now, site, opts, age);
-    // Where the microphone has heard the feed run early or late, the window opens earlier or closes
-    // later by as much, and a widened end stands once announced (widen.js).
-    windows = widen(audible, now, timing, widened);
-    for (const use of tracks) {
-      // An estimate counts here too: an aircraft lost on final that turns up on the runway has landed.
-      if (use.phase === 'landing on' && !use.rollout) arrivingAt.set(use.hex, now); // the approach, not the rollout after it
-      if (use.runway && use.phase !== 'lined up on') {
-        inUse.add(`${use.airport} ${use.runway}`);
-        inUse.delete(`${use.airport} ${use.opposite}`);
-      }
-    }
-    // Only warn about taxiing aircraft we know are heading out: not ones that landed in the last 10 min.
-    taxiing = data.ac
-      .filter((ac) => sinceArriving(ac) > 600_000 && !windows.some((w) => w.hex === ac.hex))
-      .map((ac) => ifDeparts(ac, site, opts(ac), inUse))
-      .filter(Boolean);
-    lastData = now - age * 1000;
     feedError = '';
     pace.worked();
-    sendUpdate({ at: now, dataAt: lastData, staleMs: staleAfter(every), site, env: form.env.value, floor: +form.floor.value, trim: tuned.trim, learned: tuned.floor, aircraft: data.ac, tracks, windows, taxiing, weather });
+    work();
+    const data = held.answer;
     $('feed').textContent = `${data.ac.length} aircraft within 30 nm from ${data.source}, at ${clock(lastData)}`;
   } catch (e) {
     if (site !== place) return;
-    held = null;
+    if (held) held.answer = { ...held.answer, left: 0 }; // still what a changed setting is worked out from, but the next poll asks
     if (e.name === 'AbortError') return; // sharing went off while it was asking: the next poll asks again
+    if (held) held.answer.weather = null;
     clearWeather();
     pace.failed(e.retryAfter, Date.now());
     feedError = e.name === 'FeedError' ? e.message : 'Unable to reach flight data. Retrying automatically.';
     $('feed').textContent = feedError;
+    render();
   }
+}
+
+// Works out what will be heard from the newest answer, with the set and the settings as they are now,
+// and shows it. Only this does: for poll(), and for rework() when a setting has changed, which cannot
+// wait for the next answer, since there may be none (the provider paused or failing). The answer keeps
+// its own time, so working it out again never makes it look any newer.
+let redo = false; // a setting has changed since the windows were worked out: render() waits for them
+function work() {
+  redo = false;
+  const now = Date.now();
+  // The snapshot is `age` seconds old by now (the feed's own delay, and the server shares one answer
+  // for up to 4 s, 10 s in public, a minute in public while the sky is quiet), so every position is
+  // that much older than it says.
+  const age = ageOf(held, stamp());
+  const data = { ...held.answer };
+  weather = freshWeather(data.weather, now);
+  every = data.every ?? 0;
+  data.ac = data.ac.map((ac) => (ac.seen_pos == null ? ac : { ...ac, seen_pos: ac.seen_pos + age })); // not in place: `held` is run on again
+  remember(moves, data.ac, now);
+  // First poll: aircraft already on the ground may have just landed, so count them as arriving 3 min ago.
+  // That holds back taxi warnings for them for a while without hiding a takeoff.
+  if (!lastData) for (const ac of data.ac) if (ac.alt_baro === 'ground') arrivingAt.set(ac.hex, now - 180_000);
+  const sinceArriving = (ac) => now - (arrivingAt.get(ac.hex) ?? 0);
+  const opts = (ac) => ({
+    loss: ENVIRONMENTS[form.env.value].loss,
+    floor: +form.floor.value,
+    runways: site.runways,
+    landed: sinceArriving(ac) < 180_000, // still rolling out or clearing the runway, not lining up
+    trim: tuned.trim,
+    motion: motion(moves.get(ac.hex)),
+    weather,
+    weatherAt: now,
+  });
+  // Every aircraft's whole path and which runway it is using, and the ones that will be heard. Both
+  // include aircraft the feed has lost for as long as their last prediction still matters.
+  const { tracks, windows: audible } = follow(known, data.ac, now, site, opts, age);
+  // Where the microphone has heard the feed run early or late, the window opens earlier or closes
+  // later by as much, and a widened end stands once announced (widen.js).
+  windows = widen(audible, now, timing, widened);
+  for (const use of tracks) {
+    // An estimate counts here too: an aircraft lost on final that turns up on the runway has landed.
+    if (use.phase === 'landing on' && !use.rollout) arrivingAt.set(use.hex, now); // the approach, not the rollout after it
+    if (use.runway && use.phase !== 'lined up on') {
+      inUse.add(`${use.airport} ${use.runway}`);
+      inUse.delete(`${use.airport} ${use.opposite}`);
+    }
+  }
+  // Only warn about taxiing aircraft we know are heading out: not ones that landed in the last 10 min.
+  taxiing = data.ac
+    .filter((ac) => sinceArriving(ac) > 600_000 && !windows.some((w) => w.hex === ac.hex))
+    .map((ac) => ifDeparts(ac, site, opts(ac), inUse))
+    .filter(Boolean);
+  lastData = now - age * 1000;
+  sendUpdate({ at: now, dataAt: lastData, staleMs: staleAfter(every), site, env: form.env.value, floor: +form.floor.value, trim: tuned.trim, learned: tuned.floor, aircraft: data.ac, tracks, windows, taxiing, weather });
   render();
+}
+// Once what is under way has finished: hfs:tune comes while an update is still going out to the rest of
+// the page, and they must all get that one before the next. Data too old to trust says nothing in any
+// setting, and waits for the next answer.
+function rework() {
+  if (redo) return;
+  redo = true;
+  queueMicrotask(() => {
+    if (Date.now() - lastData <= staleAfter(every)) return work();
+    redo = false;
+    render();
+  });
 }
 
 // The banner: a state (hold, soon, clear, or '' for none), its word, the countdown, and two lines of
@@ -443,6 +467,7 @@ function fill(li, w, now) {
 }
 
 function render() {
+  if (redo) return; // what there is to show is for the setting before: work() is about to run, and draws
   if (weather && !freshWeather(weather, Date.now())) clearWeather();
   if (!site) return;
   placeBar();
@@ -577,6 +602,7 @@ form.addEventListener('input', (e) => {
     if (tuned.early) manual = +form.floor.value;
   }
   showSetup();
+  if (['env', 'floor'].includes(e.target.name)) rework();
 });
 document.addEventListener('hfs:tune', (e) => {
   if (e.detail.demo) real ??= { tuned, offset, manual, floor: form.floor.value };
@@ -597,7 +623,7 @@ document.addEventListener('hfs:tune', (e) => {
   }
   save();
   showSetup();
-  poll();
+  rework();
 });
 // Quiet evidence applies at once; its expiry restores predictions even if audio stops arriving.
 document.addEventListener('hfs:audibility', (e) => {
@@ -623,10 +649,7 @@ document.addEventListener('hfs:select', (e) => {
   // Beside the map the list scrolls inside its own box, so bring an aircraft picked on the map into view.
   if (box.scrollHeight > box.clientHeight) box.querySelector('.selected')?.scrollIntoView({ block: 'nearest' });
 });
-form.addEventListener('change', () => {
-  save();
-  poll();
-});
+form.addEventListener('change', save);
 // Look up what is in the field and start watching it. `mine`: the field holds this device's location,
 // which the server takes as typed coordinates, so there is no address to find or to misspell.
 let watching = 0;
@@ -645,6 +668,7 @@ async function watch(mine, crew) {
     const moved = !site || data.lat !== site.lat || data.lon !== site.lon;
     if (moved) {
       weather = null;
+      held = null;
       untune();
       lastData = listedAt = every = 0;
       shown = null;
@@ -670,6 +694,7 @@ async function watch(mine, crew) {
       sendUpdate({ at: Date.now(), dataAt: 0, site, env: form.env.value, floor: +form.floor.value, trim: tuned.trim, learned: tuned.floor, aircraft: [], tracks: [], windows: [], taxiing: [], weather: null });
       send('hfs:select', { hex: null });
     }
+    rework(); // a crew link can change the settings and not the set
     poll();
   } catch (err) {
     if (ticket !== watching) return;
