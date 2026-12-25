@@ -379,8 +379,11 @@ test('in public a quiet sky\'s answer serves a place for a minute, and the serve
     assert.equal(res.status, 200);
     return JSON.parse(res.body);
   };
-  assert.equal((await at(0)).every, 60);
+  const first = await at(0);
+  assert.equal(first.every, 60);
+  assert.ok(first.left > 58 && first.left <= 60, `and how long it will go on giving this answer: ${first.left}`);
   const old = await at(59);
+  assert.ok(old.left >= 0 && old.left <= 1, `which runs down: ${old.left}`);
   assert.equal(await count(), 1, 'answered from memory for a minute');
   assert.ok(old.age >= 58 && old.age < 60, `the page is told how old it is: ${old.age}`);
   assert.equal((await at(61)).every, 60);

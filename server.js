@@ -311,6 +311,7 @@ function aircraft(lat, lon) {
         const runways = runwayList && nearby(runwayList, +lat, +lon);
         kept.was = cadence(data.ac, { lat: +lat, lon: +lon }, Date.now(), kept.was, runways);
         kept.fresh = kept.was.every * 1000;
+        data.until = kept.at + kept.fresh;
       }
       return { ...data, every: kept.fresh / 1000 }; // the page trusts a longer-kept answer longer (status.js)
     });
@@ -548,13 +549,14 @@ async function handle(req, res) {
       const wait = PUBLIC_HOST && places.use(who, place);
       if (wait) return refuse(wait, 'Too many locations. Try again in a few minutes.');
       seen.watching(place);
-      const { now, ...data } = await everything(lat.toFixed(3), lon.toFixed(3));
+      const { now, until, ...data } = await everything(lat.toFixed(3), lon.toFixed(3));
       // A page that is sharing its session names it. One that has gone, or switched sharing off since
       // it asked, has closed the connection: what it was not given is not kept.
       if (!req.socket.destroyed && sharing.valid(grant) && url.searchParams.get('log') === grant.id) log.frame(grant.id, now, data.ac);
       // age: seconds since the feed took this snapshot. The page uses it to refuse old data and to
       // allow for the delay; a feed that gives no time is taken at its word.
-      return json(200, { ...data, weather: replay ? null : weather(lat, lon), age: now ? Math.max(0, (Date.now() - now) / 1000) : 0 });
+      // left: in public, seconds until this place's next answer. The page need not ask before (feed.js).
+      return json(200, { ...data, left: until && Math.max(0, (until - Date.now()) / 1000), weather: replay ? null : weather(lat, lon), age: now ? Math.max(0, (Date.now() - now) / 1000) : 0 });
     }
     if (url.pathname === '/api/sharing') {
       if (req.method === 'DELETE') {
