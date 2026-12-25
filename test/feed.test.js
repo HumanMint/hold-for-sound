@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { feedResponse, retryAfter, retryIn, wait, pacer, ASK_S } from '../public/feed.js';
+import { feedResponse, retryAfter, retryIn, wait, pacer, again, ASK_S } from '../public/feed.js';
 
 test('feed errors handle proxy HTML, malformed success and provider retry delays', async () => {
   await assert.rejects(feedResponse(new Response('<html>Bad gateway</html>', { status: 502 })),
@@ -89,4 +89,59 @@ test('the poller, every 5 s against a server paused for 6 h, asks once a minute 
   assert.equal(poll[1].trim(), 'if (!site || !pace.due(Date.now())) return;');
   assert.ok(app.includes('pace.failed(e.retryAfter, Date.now());') && app.includes('pace.worked();'));
   assert.doesNotMatch(app, /feedRetryAt|askAt/);
+});
+
+test('a poll before the server has another answer runs on the one held, older; whatever is in doubt asks', () => {
+  // Asked for at 0, came at 1 s: 55 s left from when the server sent it, and rows 2 s old by then.
+  const answer = { ac: [{ hex: 'aaa111', seen_pos: 0.5 }], every: 60, age: 2, left: 55, weather: { at: 0 } };
+  const at = (ms, ran = ms) => ({ at: 1e12 + ms, ran });
+  const held = { answer, asked: at(0), got: at(1000) };
+  assert.deepEqual(again(held, at(5000)), { ...answer, age: 6 });
+  assert.deepEqual(again(held, at(50_000)), { ...answer, age: 51 });
+  assert.deepEqual(answer.ac, [{ hex: 'aaa111', seen_pos: 0.5 }], 'the rows held are as they came');
+  assert.equal(again(held, at(53_500)), null, 'counted from the start of the request, and 1.5 s early');
+  assert.equal(again(null, at(5000)), null);
+  assert.equal(again({ ...held, answer: { ...answer, left: undefined } }, at(5000)), null, 'a server that does not say');
+  assert.equal(again({ ...held, answer: { ...answer, weather: null } }, at(5000)), null, 'the weather is still to come');
+  assert.equal(again({ ...held, got: at(4500) }, at(5000)), null, 'stalled on its way: it would count as 4.5 s newer than it is');
+  assert.equal(again(held, at(-1)), null, 'before it was asked for');
+  assert.equal(again({ ...held, got: at(2000) }, at(1500, 2100)), null, 'the clock went back a little since it came: an age below its own');
+  assert.equal(again({ ...held, got: at(-500, 100) }, at(300, 900)), null, 'the clock went back a little while it was on its way');
+  assert.equal(again(held, at(30_000, 10_000)), null, 'the page slept, or its clock went forward');
+  assert.equal(again(held, at(10_000, 30_000)), null, 'its clock went back');
+});
+
+test('running on held answers, pages get each new one on the same poll as when they always asked', () => {
+  // Two pages at one place, polls that drift, and requests 20 to 1500 ms on their way.
+  let seed = 7;
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const polls = [];
+  for (const page of [0, 1]) for (let n = 0; n < 2000; n++) polls.push({ page, at: page * 1700 + n * 5001.5 + random() * 40, up: 20 + random() * 1480 });
+  polls.sort((a, b) => a.at + a.up - b.at - b.up); // as they reach the server
+  const watch = (every, reuse) => {
+    const held = [];
+    const got = []; // which answer each poll ran on
+    let asks = 0;
+    let hit = { until: -1, n: 0 };
+    for (const { page, at, up } of polls) {
+      const now = { at, ran: at };
+      if (!reuse || !again(held[page], now)) {
+        asks++;
+        if (at + up > hit.until) hit = { until: at + up + every * 1000, n: hit.n + 1 };
+        held[page] = { answer: { n: hit.n, left: (hit.until - at - up) / 1000, weather: {} }, asked: now, got: now };
+      }
+      got.push(held[page].answer.n);
+    }
+    return { got, asks };
+  };
+  for (const [every, most] of [[10, 0.7], [30, 0.3], [60, 0.15]]) {
+    const always = watch(every, false);
+    const held = watch(every, true);
+    assert.deepEqual(held.got, always.got, `${every} s: no answer later, and none more from the provider`);
+    assert.ok(held.asks < most * always.asks, `${every} s: ${held.asks} requests for ${always.asks}`);
+  }
+  // A shared session is kept by the server only as it answers, and a failure drops the answer held.
+  const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  assert.ok(app.includes('let data = shared || held?.place !== site ? null : again(held, asked);'));
+  assert.match(app, /catch \(e\) \{\n    if \(site !== place\) return;\n    held = null;/);
 });

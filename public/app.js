@@ -9,7 +9,7 @@ import { status, steady, staleAfter } from './status.js';
 import { locate, blocked, failed, WAIT_MS } from './locate.js';
 import { engine, shape, ENGINE_NAME } from './engine.js';
 import { details, where } from './details.js';
-import { feedResponse, retryIn, pacer } from './feed.js?v=3';
+import { feedResponse, retryIn, pacer, stamp, again } from './feed.js?v=3';
 
 const $ = (id) => document.getElementById(id);
 document.documentElement.dataset.started = ''; // boot.js: the page has started
@@ -33,8 +33,9 @@ const put = (el, text) => {
 let site = null; // { name, lat, lon, elevM, runways }
 let windows = []; // predicted audible windows, start/end in epoch ms
 let lastData = 0; // epoch ms the newest flight data describes: the last good poll, less the feed's own delay
-let polledAt = 0; // epoch ms that data arrived
+let polledAt = 0; // epoch ms of the last good poll, which can be of an answer the page already had
 let every = 0; // seconds the server keeps this answer: 10 in public, a minute while the sky is quiet (cadence.js)
+let held = null; // the newest answer, and when it was asked for and came: polls run on it until the server has another (feed.js)
 let feedError = ''; // the error from the last poll, or '' if it worked
 const pace = pacer(); // when to ask for flight data again, and when the server said it may come back (feed.js)
 let holding = false;
@@ -247,9 +248,16 @@ async function poll() {
   if (!site || !pace.due(Date.now())) return;
   const place = site;
   try {
-    const res = await fetch(`api/aircraft?lat=${site.lat}&lon=${site.lon}${shared}`, { signal: shared ? unshare.signal : undefined, headers: shareToken ? { 'x-hfs-share': shareToken } : {} });
-    if (res.status === 401) return location.reload(); // the access password changed: the server now shows its login page
-    const data = await feedResponse(res);
+    const asked = stamp();
+    // A shared session always asks: the server keeps the feed beside its log only as it answers.
+    let data = shared || held?.place !== site ? null : again(held, asked);
+    if (data) await null; // hfs:tune calls this while an update is still going out: that one finishes first
+    else {
+      const res = await fetch(`api/aircraft?lat=${site.lat}&lon=${site.lon}${shared}`, { signal: shared ? unshare.signal : undefined, headers: shareToken ? { 'x-hfs-share': shareToken } : {} });
+      if (res.status === 401) return location.reload(); // the access password changed: the server now shows its login page
+      data = await feedResponse(res);
+      if (site === place) held = { place, answer: data, asked, got: stamp() };
+    }
     if (site !== place) return; // a request from the previous location cannot populate the new one
     const now = Date.now();
     // The snapshot is `age` seconds old by the time it gets here (the feed's own delay, and the server
@@ -258,7 +266,7 @@ async function poll() {
     const age = data.age ?? 0;
     weather = freshWeather(data.weather, now);
     every = data.every ?? 0;
-    for (const ac of data.ac) if (ac.seen_pos != null) ac.seen_pos += age;
+    data = { ...data, ac: data.ac.map((ac) => (ac.seen_pos == null ? ac : { ...ac, seen_pos: ac.seen_pos + age })) }; // not in place: `held` is run on again
     remember(moves, data.ac, now);
     // First poll: aircraft already on the ground may have just landed, so count them as arriving 3 min ago.
     // That holds back taxi warnings for them for a while without hiding a takeoff.
@@ -301,6 +309,7 @@ async function poll() {
     $('feed').textContent = `${data.ac.length} aircraft within 30 nm from ${data.source}, at ${clock(lastData)}`;
   } catch (e) {
     if (site !== place) return;
+    held = null;
     if (e.name === 'AbortError') return; // sharing went off while it was asking: the next poll asks again
     clearWeather();
     pace.failed(e.retryAfter, Date.now());

@@ -103,7 +103,9 @@ test('without PUBLIC_HOST, a pause from adsb.lol leaves adsb.fi in use, and asks
     up.at(ms);
     const res = await fetch(`${url}/api/aircraft?lat=34&lon=-118`);
     assert.equal(res.status, 200);
-    assert.equal((await res.json()).source, 'opendata.adsb.fi');
+    const answer = await res.json();
+    assert.equal(answer.source, 'opendata.adsb.fi');
+    assert.equal(answer.left, undefined, 'the page asks at every poll');
   }
   assert.deepEqual(up.calls(), ['api.adsb.lol', 'opendata.adsb.fi', 'opendata.adsb.fi', 'opendata.adsb.fi']);
   up.at(21_601_000);

@@ -60,6 +60,16 @@ test('visitors and strangers are distinct addresses in the last hour and day', (
   assert.deepEqual(seen.report().visitors, { hour: 1, day: 1 });
 });
 
+test('a place asked about once a minute, as a quiet sky is, stays counted between two asks', () => {
+  let now = 0;
+  const seen = traffic(() => now);
+  seen.watching('1.000,2.000');
+  now = 67_000;
+  assert.equal(seen.report().addresses, 1);
+  now = 90_000;
+  assert.equal(seen.report().addresses, 0);
+});
+
 test('memory stays bounded however many addresses turn up', () => {
   const seen = traffic(() => 0, 100);
   for (let i = 0; i < 20_000; i++) {
