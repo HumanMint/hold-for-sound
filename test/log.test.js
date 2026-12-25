@@ -14,9 +14,9 @@ const ONE = '0123456789abcdef';
 const TWO = 'fedcba9876543210';
 const temp = () => mkdtempSync(join(tmpdir(), 'hfs-log-'));
 const batch = (id, n, events = [{ k: 'mark', at: DAY, heard: true }]) => JSON.stringify({ id, n, sent: DAY - 400, events });
-// A feed row as a live feed sends it: the fields the page reads, and some of the forty it does not.
-const row = (hex, more) => ({ hex, flight: 'DAL1897 ', t: 'B738', desc: 'BOEING 737-800', category: 'A3', alt_baro: 1200, alt_geom: 1250, gs: 140.5, track: 263.4, baro_rate: -700, seen_pos: 0.4, lat: 33.94, lon: -118.38, squawk: '1200', rssi: -21.3, messages: 9000, mlat: [], nav_qnh: 1013.6, ...more });
-const page = ({ squawk, rssi, messages, mlat, nav_qnh, ...kept }) => kept;
+// A feed row as a live feed sends it: the fields a session keeps, and some of those it does not.
+const row = (hex, more) => ({ hex, flight: 'DAL1897 ', t: 'B738', desc: 'BOEING 737-800', category: 'A3', alt_baro: 1200, alt_geom: 1250, gs: 140.5, track: 263.4, baro_rate: -700, seen_pos: 0.4, lat: 33.94, lon: -118.38, squawk: '1200', r: 'N123DL', ownOp: 'DELTA AIR LINES INC', year: '2004', rssi: -21.3, messages: 9000, mlat: [], nav_qnh: 1013.6, ...more });
+const page = ({ squawk, r, ownOp, year, rssi, messages, mlat, nav_qnh, ...kept }) => kept;
 // A chunk of spectrogram as the page sends it: `cols` columns of 304 bytes, here random, which is the
 // worst there is to compress.
 const chunk = (at, cols = 80, more = {}) => ({ k: 'spec', from: DAY, at, rate: 8, cols, bins: 304, fmin: 50, octave: 48, lo: -127.5, step: 0.5, data: randomBytes(cols * 304).toString('base64'), ...more });
@@ -87,7 +87,7 @@ test('the feed a sharing page was served is read back by the REPLAY loader as th
   log.frame(null, DAY + 20_000, [row('a1b2c3')]);
 
   assert.deepEqual(readdirSync(dir).sort(), [`2026-11-10-${ONE}.feed.jsonl.gz`, `2026-11-10-${ONE}.log.jsonl.gz`]);
-  // Only what the page reads of each row, and nothing the row did not have.
+  // Only what the page predicts from of each row, and nothing the row did not have.
   const kept = frames.map((f) => ({ at: Math.round(f.at), ac: f.ac.map((ac) => JSON.parse(JSON.stringify(page(ac)))) }));
   assert.deepEqual(read(join(dir, `2026-11-10-${ONE}.feed.jsonl.gz`)), kept);
   assert.ok(!('track' in kept[0].ac[1]) && kept[0].ac[1].true_heading === 70.3);

@@ -46,9 +46,15 @@ export const SESSION_MAX = 256 * MB;
 export const DIR_MAX = 2048 * MB;
 export const KEEP_DAYS = 90;
 const DAY = 24 * 3600_000;
-// What the page reads of a feed row (predict.js, map.js). A live row has some forty fields.
+// What a session keeps of a feed row: what the page predicts and draws from (predict.js, map.js). A
+// live row has some fifty fields.
 const FIELDS = ['hex', 'flight', 't', 'desc', 'category', 'alt_baro', 'alt_geom', 'gs', 'track', 'true_heading', 'baro_rate', 'geom_rate', 'nav_altitude_mcp', 'seen_pos', 'lat', 'lon'];
-const thin = (ac) => Object.fromEntries(FIELDS.filter((field) => ac[field] != null).map((field) => [field, ac[field]]));
+// What the page is sent of a row (server.js): those, and what only an opened row shows (details.js). A
+// field the page starts to read must be added here, or it never arrives. Not to FIELDS: a shared session
+// would then store it, and its user has not agreed to that. A null stays null: motion.js does not take
+// a null speed as it takes none.
+export const PAGE_FIELDS = [...FIELDS, 'squawk', 'r', 'ownOp', 'year'];
+export const thin = (ac, fields = FIELDS) => Object.fromEntries(fields.filter((field) => ac[field] !== undefined).map((field) => [field, ac[field]]));
 
 // A log or feed file as its objects, gzipped or not (the recording in test/fixtures is not). This is
 // also how REPLAY loads its file. A last line cut short, by a server stopped in the middle of an
@@ -278,7 +284,7 @@ export function createLog(dir, { sessionMax = SESSION_MAX, specMax = sessionMax 
       try {
         // The same snapshot is served to every poll within a few seconds: once is enough.
         if (!s || at <= s.lastAt) return;
-        const data = gzipSync(`${JSON.stringify({ at, ac: ac.map(thin) })}\n`);
+        const data = gzipSync(`${JSON.stringify({ at, ac: ac.map((row) => thin(row)) })}\n`);
         if (fits(s, data.length) && write(s, 'feed', data)) s.lastAt = at;
       } catch {
         // A feed this cannot make sense of is the page's to deal with: keeping it must never cost the page its answer.

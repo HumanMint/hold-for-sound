@@ -16,7 +16,7 @@ import { createHash } from 'node:crypto';
 import { gate, SCRIPTS } from './access.js';
 import { traffic, client, direct, network } from './stats.js';
 import { snapshot, merge } from './receiver.js';
-import { createLog, read, body } from './log.js';
+import { createLog, read, body, thin, PAGE_FIELDS } from './log.js';
 import { activity } from './activity.js';
 import { consent } from './consent.js';
 import { retryAfter } from './public/feed.js';
@@ -268,7 +268,7 @@ async function fetchAircraft(lat, lon) {
       if (!Array.isArray(data?.ac)) throw new Error('Invalid flight-data response.');
       const { ac, now } = data;
       Object.assign(feed, { backoff: 60 }, working);
-      return { source: new URL(url).host, now, ac }; // now: when the feed took this snapshot, epoch ms
+      return { source: new URL(url).host, now, ac: ac.map((row) => thin(row, PAGE_FIELDS)) }; // now: when the feed took this snapshot, epoch ms
     } catch (e) {
       if (e.status === 429) {
         feed.quota = !!e.quota;
