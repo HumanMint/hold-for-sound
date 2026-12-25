@@ -29,6 +29,14 @@ test('anything that could be overhead before a quiet answer runs out, or will pa
   assert.equal(every([south(2, { ft: 1200, gs: 0, category: 'A7' })]), FAST_S, 'a hovering helicopter nearby');
 });
 
+test('an aircraft in the air with no speed is not taken to stand still', () => {
+  const unknown = (km, more) => south(km, { gs: null, track: null, ...more });
+  for (const km of [11, 20, 30]) assert.equal(every([unknown(km)]), FAST_S, `${km} km out: it could be here before a quiet answer runs out`);
+  assert.equal(every([unknown(50, { track: 0 })]), FAST_S, 'inbound');
+  assert.equal(every([unknown(50)]), SLOW_S, 'too far to come before the next answer');
+  assert.equal(every([south(20, { gs: 0 })]), SLOW_S, 'a speed of 0 is one: it hovers');
+});
+
 test('a taxi near the place keeps it at 10 s for 10 minutes, so an aircraft held short or lined up still counts', () => {
   const taxi = south(3, { alt_baro: 'ground', gs: 12 });
   const first = cadence([taxi], place, T);

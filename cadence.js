@@ -30,6 +30,9 @@ export const RUNWAY_S = 30; // the quiet cadence within RUNWAY_KM of a runway
 export const NEAR_KM = 0.16;
 const RUNWAY_KM = 5 + NEAR_KM; // a takeoff from a runway this close is heard within seconds of starting its roll
 const SLANT_KM = 10 + NEAR_KM; // predict.js has a heavy jet audible outdoors to about 6 km at the default level, further below it
+// shortcut: a guess, as fast as an airliner goes over the ground. The feed sent no speed with 12 of 30,000
+// recorded reports in the air, all of them light aircraft or small jets below 2,200 ft, and no heading either.
+const UNKNOWN_KT = 500;
 const AHEAD_S = 900; // "audible within about 15 minutes", on its present heading
 const ELEV_KM = 1; // the place's own height, and a descent meanwhile, are not known: allowed for
 const GROUND_KM = 8 + NEAR_KM; // taxiing this close: it may take off from a runway beside the place
@@ -75,7 +78,7 @@ export function cadence(ac, place, now, was = {}, runways = null) {
     }
     const ft = a.alt_geom ?? a.alt_baro;
     const h = typeof ft === 'number' ? Math.max(0, ft * 0.0003048 - ELEV_KM) : 0;
-    const v = (a.gs ?? 0) * 0.0005144; // km/s
+    const v = (a.gs ?? UNKNOWN_KT) * 0.0005144; // km/s: no speed given is not standing still
     // Any heading: as close as it could get before the page stops trusting this answer.
     if (Math.hypot(Math.max(0, d - v * REACH_S), h) < SLANT_KM) soon = true;
     // Its present heading: the closest it comes in the next 15 minutes.
