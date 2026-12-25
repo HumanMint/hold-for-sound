@@ -164,6 +164,15 @@ test('a short dip under the level never ends a window with a louder pass behind 
   }
 });
 
+test('a jet just off the runway is at takeoff power, not cruising', () => {
+  // Climbing at 2,000 ft/min, 1 km past the set, at heights either side of 100 m (328 ft).
+  const at = (ft) => {
+    const { path } = run({ hex: 'abc', t: 'B738', category: 'A3', lat: 34.005, lon: lon(1000), alt_baro: ft, gs: 160, track: 90, baro_rate: 2000, seen_pos: 0 }, 'outdoors', { floor: -Infinity });
+    return path.find((p) => p.t === 0).db;
+  };
+  for (const ft of [100, 200, 300]) assert.ok(Math.abs(at(ft) - at(340)) < 1, `${at(ft)} dB at ${ft} ft, ${at(340)} at 340`);
+});
+
 test('two passes with a real quiet between them stay two: the later one is predicted once the first is over', () => {
   // An airliner climbing towards the set from 12 km out is taken to level off 2 min on: at that power
   // it is not heard for 23 s, and then is again, closer.

@@ -127,7 +127,7 @@ function straight(ac, pos, alt0, vz, site) {
       // Climb or descend to the selected altitude when broadcast, otherwise level off after 2 min.
       let alt = alt0 + vz * (toSelected ? age : Math.min(age, 120));
       if (toSelected) alt = vz > 0 ? Math.min(alt, selected) : Math.max(alt, selected);
-      return { x: pos.x + speed * Math.sin(track) * age, y: pos.y + speed * Math.cos(track) * age, alt: Math.max(alt, 100), vx: speed * Math.sin(track), vy: speed * Math.cos(track), vz: alt <= 100 || (toSelected ? alt === selected : age >= 120) ? 0 : vz, speed, directionKnown: ac.track != null };
+      return { x: pos.x + speed * Math.sin(track) * age, y: pos.y + speed * Math.cos(track) * age, alt: Math.max(alt, 100), vx: speed * Math.sin(track), vy: speed * Math.cos(track), vz: (alt <= 100 && vz <= 0) || (toSelected ? alt === selected : age >= 120) ? 0 : vz, speed, directionKnown: ac.track != null };
     },
   };
 }
