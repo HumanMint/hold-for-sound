@@ -62,14 +62,15 @@ export function pacer() {
 // it had come. Returns what the poll at `now` runs on, or null to ask.
 export const stamp = () => ({ at: Date.now(), ran: performance.now() });
 const EARLY_MS = 1500; // asks this much before the answer runs out, for a request that is slower to arrive than the last was
-const TRIP_MS = 5000; // an answer longer on its way than this: how old it is, is not known well enough to keep
+const TRIP_MS = 2000; // an answer longer on its way than this: how old it is, is not known well enough to keep
 const SLIP_MS = 1000; // the two clocks this far apart: the page slept, or its clock was set
 export function again(held, now) {
   // The server fetches the weather after the first answer without it: the next one may have it.
   if (!held?.answer.left || !held.answer.weather) return null;
   const { answer, asked, got } = held;
   const since = now.at - asked.at; // from the start of the request, so never later than the server's own count
-  if (since < 0 || since >= answer.left * 1000 - EARLY_MS || got.at - asked.at > TRIP_MS) return null;
+  if (got.at < asked.at || now.at < got.at) return null; // the clock was set back: any age would be wrong
+  if (since >= answer.left * 1000 - EARLY_MS || got.at - asked.at > TRIP_MS) return null;
   if (Math.abs(since - (now.ran - asked.ran)) > SLIP_MS) return null;
   return { ...answer, age: (answer.age ?? 0) + (now.at - got.at) / 1000 };
 }

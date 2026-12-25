@@ -103,8 +103,10 @@ test('a poll before the server has another answer runs on the one held, older; w
   assert.equal(again(null, at(5000)), null);
   assert.equal(again({ ...held, answer: { ...answer, left: undefined } }, at(5000)), null, 'a server that does not say');
   assert.equal(again({ ...held, answer: { ...answer, weather: null } }, at(5000)), null, 'the weather is still to come');
-  assert.equal(again({ ...held, got: at(6000) }, at(10_000)), null, 'too long on its way to know how old it is');
+  assert.equal(again({ ...held, got: at(4500) }, at(5000)), null, 'stalled on its way: it would count as 4.5 s newer than it is');
   assert.equal(again(held, at(-1)), null, 'before it was asked for');
+  assert.equal(again({ ...held, got: at(2000) }, at(1500, 2100)), null, 'the clock went back a little since it came: an age below its own');
+  assert.equal(again({ ...held, got: at(-500, 100) }, at(300, 900)), null, 'the clock went back a little while it was on its way');
   assert.equal(again(held, at(30_000, 10_000)), null, 'the page slept, or its clock went forward');
   assert.equal(again(held, at(10_000, 30_000)), null, 'its clock went back');
 });
