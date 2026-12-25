@@ -306,6 +306,8 @@ export function predictAt(ac, site, { loss, runways = [], landed = false, trim =
   const none = floors.map(() => null);
   if (!located(ac, maxAge)) return none; // no position, or too old to extrapolate
   const pos = local(ac, site);
+  const vz = ((ac.baro_rate ?? ac.geom_rate ?? 0) * FT) / 60;
+  const heli = ac.category === 'A7';
   let path;
   if (ac.alt_baro === 'ground') {
     const [way, other] = ways(ac, motion);
@@ -319,15 +321,14 @@ export function predictAt(ac, site, { loss, runways = [], landed = false, trim =
     const altFt = ac.alt_geom ?? ac.alt_baro;
     if (typeof altFt !== 'number') return none;
     const alt0 = altFt * FT - site.elevM;
-    const vz = ((ac.baro_rate ?? ac.geom_rate ?? 0) * FT) / 60;
-    const final = landing(ac, pos, alt0, vz, site, runways);
+    // A helicopter low over a runway hovers, passes or lands anywhere: never a jet lined up or on final.
+    const final = !heli && landing(ac, pos, alt0, vz, site, runways);
     // Many aircraft keep reporting "flying" on the runway: at runway level and not climbing means rolling.
-    const rolling = !final && vz < 1.5 && takeoff(ac, pos, site, runways, alt0, motion, headingOf(ac));
-    path = rolling ? (landed ? landedRoll(ac, pos, site, runways, alt0, headingOf(ac)) : rolling) : final ?? (ac.category === 'A7' ? helicopter(ac, pos, alt0, vz, site, motion) : straight(ac, pos, alt0, vz, site));
+    const rolling = !heli && !final && vz < 1.5 && takeoff(ac, pos, site, runways, alt0, motion, headingOf(ac));
+    path = rolling ? (landed ? landedRoll(ac, pos, site, runways, alt0, headingOf(ac)) : rolling) : final || (heli ? helicopter(ac, pos, alt0, vz, site, motion) : straight(ac, pos, alt0, vz, site));
   }
   if (!path) return none;
 
-  const heli = ac.category === 'A7';
   const wall = heli ? loss * 0.8 : loss; // shortcut: uncalibrated rotor-thump allowance; replace with measured low-frequency losses
 
   const kind = engine(ac);

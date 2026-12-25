@@ -209,6 +209,23 @@ test('an aircraft at runway level that still reports itself as flying is treated
   assert.equal(run({ ...fast, alt_baro: 1500 }, 'outdoors', { runways }).phase, undefined); // really flying
 });
 
+test('a helicopter low over a runway is a helicopter, never a jet lined up, landing or rolling', () => {
+  const heli = { hex: 'def456', category: 'A7', lat: 34, lon: lon(-4500), alt_baro: 100, gs: 0, track: 90, seen_pos: 0 };
+  const at = (more, extra) => run({ ...heli, ...more }, 'outdoors', { runways, floor: -Infinity, ...extra });
+  for (const [what, more, extra] of [
+    ['hovering', {}],
+    ['passing along it', { gs: 60 }],
+    ['on final', { lon: lon(-6000), alt_baro: 300, gs: 60, baro_rate: -400 }],
+    ['back after an approach', { gs: 60 }, { landed: true }],
+  ]) {
+    const w = at(more, extra);
+    assert.deepEqual([w.phase, w.path.length], [undefined, 256], `${what}: a path with no runway to it`);
+  }
+  // Hovering 300 m from the set it is heard now, not 20 s from now.
+  const near = run({ ...heli, lon: lon(300) }, 'outdoors', { runways: [{ airport: 'TEST', ends: [{ id: '09', lat: 34, lon: lon(0) }, { id: '27', lat: 34, lon: lon(3000) }] }] });
+  assert.ok(near.startS <= 0 && near.endS > 400, `${near.startS} to ${near.endS}`);
+});
+
 test('aircraft on the ground are ignored when they just landed or are off the runway', () => {
   assert.equal(run({ ...jet, lon: lon(-4500), gs: 60, track: 90 }, 'outdoors', { runways, landed: true }), null);
   assert.equal(run({ ...jet, lon: lon(-4500), gs: 60, track: 90 }, 'outdoors'), null); // no runway data
