@@ -19,6 +19,13 @@ const SOUND_MS = 343;
 // descending past 380 m to the side at 300 ft about 4.8 dB louder; `test/predict.test.js` holds both.
 const ANCHOR_DB = -3;
 const RAD = Math.PI / 180;
+// A flight that falls under the level for no longer than this is still one window: when its engines are
+// cut back after takeoff the level dips and comes back, often far louder. A longer quiet is a real one:
+// the window ends there and the pass after it is predicted by a later poll. This must stay longer than
+// the 15 s a busy sky's answer and a poll can take together (cadence.js), so that poll comes in time.
+// shortcut: from made-up takeoffs of six types, whose dips last up to 15.4 s; no recording shows one
+// from the microphone's side. Measure it on recorded takeoffs.
+const DIP_S = 16;
 
 export const HORIZON_S = 480;
 export const MAX_AGE_S = 60; // a position older than this is too old to extrapolate from
@@ -120,7 +127,7 @@ function straight(ac, pos, alt0, vz, site) {
       // Climb or descend to the selected altitude when broadcast, otherwise level off after 2 min.
       let alt = alt0 + vz * (toSelected ? age : Math.min(age, 120));
       if (toSelected) alt = vz > 0 ? Math.min(alt, selected) : Math.max(alt, selected);
-      return { x: pos.x + speed * Math.sin(track) * age, y: pos.y + speed * Math.cos(track) * age, alt: Math.max(alt, 100), vx: speed * Math.sin(track), vy: speed * Math.cos(track), vz: alt <= 100 || (toSelected ? alt === selected : age >= 120) ? 0 : vz, speed, directionKnown: ac.track != null };
+      return { x: pos.x + speed * Math.sin(track) * age, y: pos.y + speed * Math.cos(track) * age, alt: Math.max(alt, 100), vx: speed * Math.sin(track), vy: speed * Math.cos(track), vz: (alt <= 100 && vz <= 0) || (toSelected ? alt === selected : age >= 120) ? 0 : vz, speed, directionKnown: ac.track != null };
     },
   };
 }
@@ -172,6 +179,11 @@ function helicopter(ac, pos, alt0, vz, site, m) {
     },
   };
 }
+
+// m/s: an aircraft on the ground whose last reported rate is a descent faster than this has just landed.
+// shortcut: none of 24 recorded takeoff rolls reported on the ground had one; some reported in the air did,
+// as they rotated, so there it says nothing.
+const DESCENT_MS = -1;
 
 // After touchdown: the rollout. It brakes down the runway at ROLLOUT_DECEL, with reverse thrust and
 // brakes as loud as the approach at first and quieter as it slows, and goes quiet at taxiing speed.
@@ -265,15 +277,16 @@ function takeoff(ac, pos, site, runways, alt0, m, heading) {
     at: (age) => {
       if (!rolling && age < start) return null; // idling on the runway
       const t = Math.max(0, age - start);
+      const v = Math.min(climbSpeed, Math.max(1, v0 + accel * t)); // never 0: even at brake release it points down the runway (source.js)
       const gone = t < tClimb ? v0 * t + (accel * t * t) / 2 : v0 * tClimb + (accel * tClimb * tClimb) / 2 + climbSpeed * (t - tClimb);
-      return { x: pos.x + lane.ux * gone, y: pos.y + lane.uy * gone, alt: lane.up + climbRate * Math.max(0, t - tLiftoff), phase: climbRate * Math.max(0, t - tLiftoff) < 450 ? 'takeoff' : 'cutback', vx: lane.ux * Math.min(climbSpeed, v0 + accel * t), vy: lane.uy * Math.min(climbSpeed, v0 + accel * t), vz: t > tLiftoff ? climbRate : 0 };
+      return { x: pos.x + lane.ux * gone, y: pos.y + lane.uy * gone, alt: lane.up + climbRate * Math.max(0, t - tLiftoff), phase: climbRate * Math.max(0, t - tLiftoff) < 450 ? 'takeoff' : 'cutback', vx: lane.ux * v, vy: lane.uy * v, vz: t > tLiftoff ? climbRate : 0 };
     },
   };
 }
 
 // Returns the first stretch of time this aircraft is predicted to be louder than `floor` at the site,
-// or null. Times are seconds from now (negative startS = already audible) and include how long the
-// sound takes to arrive. `runways` near the site let it recognise takeoffs and landings; `landed`
+// dips of up to DIP_S included, or null. Times are seconds from now (negative startS = already audible)
+// and include how long the sound takes to arrive. `runways` near the site let it recognise takeoffs and landings; `landed`
 // marks an aircraft that was on final approach a few minutes ago, so on a runway it is rolling out or
 // slowing down, not about to depart. `trim` adds dB to a size category's source level, e.g. { A3: -4 }.
 // `maxAge` is how old a position may be: lost.js raises it to carry on an aircraft the feed has stopped
@@ -298,6 +311,8 @@ export function predictAt(ac, site, { loss, runways = [], landed = false, trim =
   const none = floors.map(() => null);
   if (!located(ac, maxAge)) return none; // no position, or too old to extrapolate
   const pos = local(ac, site);
+  const vz = ((ac.baro_rate ?? ac.geom_rate ?? 0) * FT) / 60;
+  const heli = ac.category === 'A7';
   let path;
   if (ac.alt_baro === 'ground') {
     const [way, other] = ways(ac, motion);
@@ -306,41 +321,40 @@ export function predictAt(ac, site, { loss, runways = [], landed = false, trim =
       // Which way is heard soonest can differ from one floor to the next.
       return floors.map((_, i) => heard.map((wins) => wins[i]).filter(Boolean).sort((a, b) => a.startS - b.startS || b.peakDb - a.peakDb)[0] ?? null);
     }
-    path = landed ? landedRoll(ac, pos, site, runways, undefined, way) : takeoff(ac, pos, site, runways, undefined, motion, way);
+    // The feed goes on giving the last rate of descent for a while: on the ground, that is a landing.
+    path = landed || (vz < DESCENT_MS && !motion?.gaining) ? landedRoll(ac, pos, site, runways, undefined, way) : takeoff(ac, pos, site, runways, undefined, motion, way);
   } else {
     const altFt = ac.alt_geom ?? ac.alt_baro;
     if (typeof altFt !== 'number') return none;
     const alt0 = altFt * FT - site.elevM;
-    const vz = ((ac.baro_rate ?? ac.geom_rate ?? 0) * FT) / 60;
-    const final = landing(ac, pos, alt0, vz, site, runways);
+    // A helicopter low over a runway hovers, passes or lands anywhere: never a jet lined up or on final.
+    const final = !heli && landing(ac, pos, alt0, vz, site, runways);
     // Many aircraft keep reporting "flying" on the runway: at runway level and not climbing means rolling.
-    const rolling = !final && vz < 1.5 && takeoff(ac, pos, site, runways, alt0, motion, headingOf(ac));
-    path = rolling ? (landed ? landedRoll(ac, pos, site, runways, alt0, headingOf(ac)) : rolling) : final ?? (ac.category === 'A7' ? helicopter(ac, pos, alt0, vz, site, motion) : straight(ac, pos, alt0, vz, site));
+    const rolling = !heli && !final && vz < 1.5 && takeoff(ac, pos, site, runways, alt0, motion, headingOf(ac));
+    path = rolling ? (landed ? landedRoll(ac, pos, site, runways, alt0, headingOf(ac)) : rolling) : final || (heli ? helicopter(ac, pos, alt0, vz, site, motion) : straight(ac, pos, alt0, vz, site));
   }
   if (!path) return none;
 
-  const heli = ac.category === 'A7';
   const wall = heli ? loss * 0.8 : loss; // shortcut: uncalibrated rotor-thump allowance; replace with measured low-frequency losses
 
   const kind = engine(ac);
   const samples = [];
-  // done: the first audible stretch has ended; later ones are left for a later poll
+  // done: the first audible stretch has ended, with more than DIP_S of quiet after it; later ones are
+  // left for a later poll
   const heard = floors.map((floor) => ({ floor, win: null, done: false }));
   // Start in the past: sound arriving now left the aircraft several seconds ago, and it may already be audible.
   for (let t = -30; t <= HORIZON_S; t += 2) {
     const p = path.at(t + (ac.seen_pos ?? 0));
-    let db = -Infinity;
-    let heardAt = t;
     if (p) {
       const ground = p.ground ?? Math.hypot(p.x, p.y);
       const dist = Math.max(Math.hypot(ground, p.alt), 30);
       const beta = elevation(p.alt, ground);
       const lateralM = ground; // instantaneous short segment: Doc 29 4.5.5 nearest-point geometry
-      heardAt = t + dist / SOUND_MS;
+      const heardAt = t + dist / SOUND_MS;
       // A helicopter's distance is what its fanned headings give, but its x/y are the straight line: the
       // bearing the wind is judged from may not be where most headings put it. Weather may only add there.
       const air = weatherLevel(weather, { bearing: Math.atan2(p.x, p.y) / RAD, elevation: beta, distance: dist, altitude: p.alt }, weatherAt);
-      db =
+      const db =
         source(ac, p, trim) +
         (p.ground != null ? Math.max(0, air) : air) -
         propagation(dist, beta, lateralM, kind) -
@@ -348,19 +362,23 @@ export function predictAt(ac, site, { loss, runways = [], landed = false, trim =
         ANCHOR_DB;
       samples.push({ t, heardAt, x: p.x, y: p.y, alt: p.alt, dist, db });
       for (const h of heard) if (db >= h.floor && !h.done) {
+        if (h.win && heardAt - h.win.endS > DIP_S) {
+          if (h.win.endS >= 0) {
+            h.done = true;
+            continue;
+          }
+          h.win = null; // that pass was over before now
+        }
         const win = (h.win ??= { startS: heardAt, peakDb: -Infinity, ...(p.spread > ROUGH_DEG * RAD && { rough: true }) });
         win.endS = heardAt;
         if (db > win.peakDb) Object.assign(win, { peakDb: db, peakDistM: dist, peakAltFt: p.alt / FT });
       }
     }
-    for (const h of heard) if (db < h.floor && h.win && !h.done) {
-      if (h.win.endS >= 0) h.done = true;
-      else h.win = null; // that pass was over before now
-    }
   }
 
-  return heard.map(
-    ({ floor, win }) => win && {
+  // A pass that was over before now is none, but an aircraft's path (no floor) is kept for the map.
+  return heard.map(({ floor, win }) =>
+    !win || (win.endS < 0 && floor !== -Infinity) ? null : {
       hex: ac.hex,
       flight: ac.flight?.trim(),
       t: ac.t,

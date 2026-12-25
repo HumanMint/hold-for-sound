@@ -289,9 +289,12 @@ async function fetchAircraft(lat, lon) {
 // Several people may be watching different addresses. Each address costs one upstream request per 4 s
 // (those within NEAR_KM of it cost no more: answering(), below), and all of them share one line to the
 // feeds, so a public link can't be used to hammer a free service. In public, where the page smooths
-// between updates, it is one per 10 s while anything in the last answer may matter soon, and one a
-// minute while the sky is quiet (cadence.js): the server decides, so no page can spend the day's budget
-// faster. The line also keeps under adsb.lol's 20 requests in 30 s.
+// between updates, it is one per 10 s while anything in the last answer may matter soon, one per 4 s
+// while an aircraft may be about to take off beside it, and one a minute while the sky is quiet
+// (cadence.js): the server decides, so no page can spend the day's budget faster. The line also keeps
+// under adsb.lol's 20 requests in 30 s.
+// shortcut: three places at 4 s fill the line (1.6 s a request), and each is then asked about less often.
+// Give the other providers a line of their own if several sets beside runways are ever watched at once.
 const FRESH_MS = PUBLIC_HOST ? FAST_S * 1000 : 4000;
 const meteoLine = queue(1100);
 const weather = weatherCache(meteoLine, getJson);
@@ -349,7 +352,10 @@ function aircraft(lat, lon) {
     if (recent.size >= 200) recent.delete(recent.keys().next().value);
     // Until it is known to be quiet, and after a failure, an answer is kept for the short time.
     const kept = { at: Date.now(), fresh: FRESH_MS, was: hit?.was };
-    kept.body = feedLine(() => fetchAircraft(lat, lon)).then((data) => {
+    kept.body = feedLine(() => {
+      kept.at = Date.now(); // its turn in the line: counted from then, a place's requests are never closer than its cadence
+      return fetchAircraft(lat, lon);
+    }).then((data) => {
       if (PUBLIC_HOST) {
         if (!runwayList) runwayTable(false); // for the next answer: until then this place may be beside a runway
         const runways = runwayList && nearby(runwayList, +lat, +lon);

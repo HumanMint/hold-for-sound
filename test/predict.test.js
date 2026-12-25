@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ENVIRONMENTS, predict, ifDeparts, unseen, windEnds } from '../public/predict.js';
+import { ENVIRONMENTS, predict, predictAt, ifDeparts, unseen, windEnds } from '../public/predict.js';
 import { remember, motion } from '../public/motion.js';
 import { status } from '../public/status.js';
 
@@ -124,11 +124,117 @@ test('on the ground a stale heading or a lagging track never hides a takeoff', (
   }
 });
 
+// The parts of a predicted path at or above `floor`, each { from, to, peak }, however short the quiet between.
+const loudParts = (path, floor) => {
+  const out = [];
+  let last;
+  for (const p of path) {
+    if (p.db < floor) continue;
+    if (last && p.t - last.t === 2) Object.assign(out.at(-1), { to: p.heardAt, peak: Math.max(out.at(-1).peak, p.db) });
+    else out.push({ from: p.heardAt, to: p.heardAt, peak: p.db });
+    last = p;
+  }
+  return out;
+};
+
+test('a short dip under the level never ends a window with a louder pass behind it', () => {
+  // Rolling at 140 kt, 4 km short of the set at the far side of the runway's end: indoors it is just
+  // heard, dips for about 3 s as its engines are cut back, and then passes 17 dB louder.
+  const { floor } = ENVIRONMENTS.indoors;
+  const far = [{ airport: 'TEST', ends: [{ id: '09', lat: 34, lon: lon(-7000) }, { id: '27', lat: 34, lon: lon(-4000) }] }];
+  const rolling = { ...jet, t: 'A321', lon: lon(-5600), gs: 140, track: 90, seen_pos: 0 };
+  const w = run(rolling, 'indoors', { runways: far });
+  const [faint, loud, ...more] = loudParts(w.path, floor);
+  assert.ok(more.length === 0 && loud.from - faint.to < 4 && loud.peak > faint.peak + 15, 'there is a dip, and it hides the pass');
+  assert.deepEqual([w.startS, w.endS, w.peakDb], [faint.from, loud.to, loud.peak], 'one window, from the faint start to the end of the pass');
+  // With now in the middle of the dip, the hold goes on.
+  const during = run({ ...rolling, seen_pos: (faint.to + loud.from) / 2 }, 'indoors', { runways: far });
+  assert.ok(during.startS <= 0 && during.endS > 20, `${during.startS} to ${during.endS}`);
+
+  // Every takeoff, from lined up to just airborne, towards sets at every distance: nothing louder is left out.
+  for (const [t, category] of [['A321', 'A3'], ['B77W', 'A5'], ['B738', 'A3']]) {
+    for (const km of [0.5, 1, 2, 3, 4, 5, 6, 8, 10]) for (const [gone, gs, ft, rate] of [[0, 0, 'ground', 0], [250, 60, 'ground', 0], [1400, 140, 'ground', 0], [1700, 155, 150, 1500], [2900, 165, 800, 2500]]) {
+      const ends = [{ id: '09', lat: 34, lon: lon(-3000 - km * 1000) }, { id: '27', lat: 34, lon: lon(-km * 1000) }];
+      const ac = { hex: 'abc', t, category, lat: 34, lon: lon(-3000 - km * 1000 + gone), gs, alt_baro: ft, baro_rate: rate, track: 90, true_heading: 90, seen_pos: 0 };
+      for (const env of Object.keys(ENVIRONMENTS)) {
+        const win = run(ac, env, { runways: [{ airport: 'TEST', ends }] });
+        if (win) assert.equal(win.peakDb, Math.max(...win.path.filter((p) => p.heardAt >= 0).map((p) => p.db)), `${t} ${km} km ${gs} kt ${env}`);
+      }
+    }
+  }
+});
+
+test('a jet just off the runway is at takeoff power, not cruising', () => {
+  // Climbing at 2,000 ft/min, 1 km past the set, at heights either side of 100 m (328 ft).
+  const at = (ft) => {
+    const { path } = run({ hex: 'abc', t: 'B738', category: 'A3', lat: 34.005, lon: lon(1000), alt_baro: ft, gs: 160, track: 90, baro_rate: 2000, seen_pos: 0 }, 'outdoors', { floor: -Infinity });
+    return path.find((p) => p.t === 0).db;
+  };
+  for (const ft of [100, 200, 300]) assert.ok(Math.abs(at(ft) - at(340)) < 1, `${at(ft)} dB at ${ft} ft, ${at(340)} at 340`);
+});
+
+test('two passes with a real quiet between them stay two: the later one is predicted once the first is over', () => {
+  // An airliner climbing towards the set from 12 km out is taken to level off 2 min on: at that power
+  // it is not heard for 23 s, and then is again, closer.
+  const { floor } = ENVIRONMENTS.outdoors;
+  const climbing = { ...inbound, lat: 34 - 12 / 111.195, alt_baro: 1500, baro_rate: 2500, seen_pos: 0 };
+  const gs = [100, 130, 160].find((kt) => loudParts(run({ ...climbing, gs: kt }, 'outdoors').path, floor)[1]?.from > 100);
+  const ac = { ...climbing, gs };
+  const w = run(ac, 'outdoors');
+  const [first, second] = loudParts(w.path, floor);
+  assert.ok(second.from - first.to > 16, `${second.from - first.to} s of quiet`);
+  assert.equal(w.endS, first.to, 'the hold ends when the quiet starts');
+  // The same flight, 5 s into the quiet: the later pass is the one predicted, before it is heard.
+  const later = first.to + 5;
+  const next = run({ ...ac, seen_pos: later }, 'outdoors', { maxAge: Infinity });
+  assert.ok(next.startS > 10 && Math.abs(next.startS - (second.from - later)) < 2 && next.peakDb > w.peakDb, `in ${next.startS} s`);
+});
+
+test('at brake release the noise behind the engines goes behind, not towards a set ahead', () => {
+  const start = (east) => {
+    const ends = [{ id: '09', lat: 34, lon: lon(east) }, { id: '27', lat: 34, lon: lon(east + 3000) }];
+    const ac = { ...jet, t: 'B738', lon: lon(east), gs: 0, true_heading: 90, seen_pos: 0 };
+    return run(ac, 'outdoors', { runways: [{ airport: 'TEST', ends }], floor: -Infinity }).path;
+  };
+  const ahead = start(-7000); // the set is 7 km down the runway's line
+  const behind = start(7000);
+  assert.ok(behind[0].db > ahead[0].db + 2, `${behind[0].db} dB behind, ${ahead[0].db} ahead`);
+  assert.ok(ahead[0].db < ahead[1].db, 'and it only grows as it comes');
+});
+
 test('an aircraft at runway level that still reports itself as flying is treated as rolling', () => {
   const fast = { hex: 'ccc333', category: 'A3', lat: 34, lon: lon(-4000), alt_baro: 25, gs: 100, track: 90, baro_rate: 0 };
   assert.equal(run(fast, 'outdoors', { runways }).phase, 'taking off from');
   assert.equal(run(fast, 'outdoors', { runways, landed: true, floor: -Infinity }).phase, 'landing on'); // rolling out after landing
   assert.equal(run({ ...fast, alt_baro: 1500 }, 'outdoors', { runways }).phase, undefined); // really flying
+});
+
+test('on the ground, a rate of descent still in the feed means it has just landed, unless it is speeding up', () => {
+  const down = { ...jet, lon: lon(-4000), gs: 90, track: 90, baro_rate: -680 };
+  const at = (ac, motion) => run(ac, 'outdoors', { runways, floor: -Infinity, motion })?.phase;
+  assert.equal(at(down), 'landing on');
+  assert.equal(at({ ...down, baro_rate: -64 }), 'taking off from', 'too small to say');
+  assert.equal(at({ ...down, baro_rate: undefined }), 'taking off from');
+  assert.equal(at(down, { gaining: true }), 'taking off from', 'a touch and go');
+  // In the air at runway level it says nothing: some takeoffs give one as they rotate.
+  assert.equal(at({ ...down, alt_baro: 0 }), 'taking off from');
+});
+
+test('a helicopter low over a runway is a helicopter, never a jet lined up, landing or rolling', () => {
+  const heli = { hex: 'def456', category: 'A7', lat: 34, lon: lon(-4500), alt_baro: 100, gs: 0, track: 90, seen_pos: 0 };
+  const at = (more, extra) => run({ ...heli, ...more }, 'outdoors', { runways, floor: -Infinity, ...extra });
+  for (const [what, more, extra] of [
+    ['hovering', {}],
+    ['passing along it', { gs: 60 }],
+    ['on final', { lon: lon(-6000), alt_baro: 300, gs: 60, baro_rate: -400 }],
+    ['back after an approach', { gs: 60 }, { landed: true }],
+  ]) {
+    const w = at(more, extra);
+    assert.deepEqual([w.phase, w.path.length], [undefined, 256], `${what}: a path with no runway to it`);
+  }
+  // Hovering 300 m from the set it is heard now, not 20 s from now.
+  const near = run({ ...heli, lon: lon(300) }, 'outdoors', { runways: [{ airport: 'TEST', ends: [{ id: '09', lat: 34, lon: lon(0) }, { id: '27', lat: 34, lon: lon(3000) }] }] });
+  assert.ok(near.startS <= 0 && near.endS > 400, `${near.startS} to ${near.endS}`);
 });
 
 test('aircraft on the ground are ignored when they just landed or are off the runway', () => {

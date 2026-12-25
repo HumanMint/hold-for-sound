@@ -1,5 +1,5 @@
 // How each aircraft has been moving lately, from its last few reports: how much it has been turning,
-// whether it is going anywhere at all, whether it is speeding up, and which way it has been moving.
+// whether it is going anywhere at all, whether it is speeding up or braking, and which way it has been moving.
 // Pure, shared by the page and the tests. predict.js uses it for helicopters, and on the ground for an
 // aircraft starting its takeoff roll and for which way an aircraft is pointing.
 
@@ -15,6 +15,14 @@ const GONE_S = 300; // an aircraft with no report for this long is forgotten (lo
 const GAINING_S = 15; // `gaining` compares the newest speed with one at most this much older
 const WAY_S = 10; // `way` is how it has moved over at most this long
 const WAY_M = 25; // and only once that is this far: closer, where a position is reported is too rough
+// `slowing` and `surging` compare the newest speed with the fastest and slowest of the last GAINING_S.
+// shortcut: guesses, from 28 takeoffs and 29 landings recorded beside two airports. On the ground no
+// takeoff there ever lost speed and no landing gained 8 kt. Just after liftoff, at 145 to 170 kt, some
+// lost up to 7: hence MAX_ROLL_KT.
+const CHANGE_KT = 8; // a change this large is one of speed, not of how it was measured
+const NO_TAXI_KT = 50; // nothing taxis this fast
+const MAX_ROLL_KT = 130; // faster than this it may have just lifted off
+const SURGE_KT = 40; // slower than this it may be speeding up along a taxiway
 
 const wrap = (deg) => ((((deg + 180) % 360) + 360) % 360) - 180; // -180 to 180: 359 -> 1 is a turn of 2
 
@@ -45,6 +53,9 @@ export function remember(history, rows, now) {
 // What an aircraft's reports say about how it has been moving, as of its newest one, or null for none:
 //   gaining   the newest speed it reported is faster than the one before, reported at most 15 s
 //             earlier: a slower one since, even with no new position, ends it
+//   slowing   braking after a landing: slower than before, and by 8 kt or more than in the last 15 s,
+//             when it was too fast to be taxiing (else absent)
+//   surging   the other way: at 40 kt or more, and faster by 8 kt or more: a takeoff roll (else absent)
 //   way       deg, the way it has moved over the last 10 s, when that is 25 m or more (else absent)
 // and, from its reports in the air only (none of these when it has none):
 //   wander    deg/s its track has turned on average, either way; null with under 20 s of reports
@@ -57,16 +68,34 @@ export function remember(history, rows, now) {
 // shortcut: 15 kt, one half and 20 degrees are judged from two recordings, which have no hovering.
 export function motion(list) {
   if (!list?.length) return null;
-  const speeds = list.slice(-2).flatMap((r) => [{ t: r.t, gs: r.gs }, ...(r.later ? [r.later] : [])]);
-  const [before, newest] = speeds.slice(-2);
-  const gaining = !!newest && newest.t - before.t <= GAINING_S * 1000 && newest.gs > before.gs;
+  const speeds = list.flatMap((r) => [{ t: r.t, gs: r.gs ?? NaN }, ...(r.later ? [r.later] : [])]);
+  const now = speeds.at(-1);
+  const recent = speeds.filter((s) => !Number.isNaN(s.gs) && now.t - s.t <= GAINING_S * 1000).map((s) => s.gs);
+  const change = speeds.length > 1 && now.t - speeds.at(-2).t <= GAINING_S * 1000 ? now.gs - speeds.at(-2).gs : 0;
+  const gaining = change > 0;
+  const slowing = change < 0 && now.gs <= MAX_ROLL_KT && Math.max(...recent) >= NO_TAXI_KT && now.gs <= Math.max(...recent) - CHANGE_KT;
+  const surging = gaining && now.gs >= SURGE_KT && now.gs >= Math.min(...recent) + CHANGE_KT;
   const last = list.at(-1);
   const from = list.find((r) => last.t - r.t <= WAY_S * 1000);
   const moved = local(from, last); // where it was, seen from where it is
   const way = Math.hypot(moved.x, moved.y) >= WAY_M ? (Math.atan2(-moved.x, -moved.y) / RAD + 360) % 360 : null;
-  const ground = { gaining, ...(way != null && { way }) };
+  const ground = { gaining, ...(slowing && { slowing }), ...(surging && { surging }), ...(way != null && { way }) };
   const air = list.filter((r) => !r.ground);
   return air.length ? { ...flight(air), ...ground } : ground;
+}
+
+// Brings `arrivingAt` (hex -> epoch ms last seen arriving, which the page keeps) up to date with what
+// the aircraft in `rows` have been doing, after remember(). It is how a landing the page never saw on
+// approach is told from a takeoff: a jet braking on the runway has landed, and one that surges there is
+// taking off, whatever it did before. With one report, or a steady speed, it cannot be told, and
+// nothing changes: it goes on being warned of as a takeoff. A helicopter in the air counts too: next
+// seen on the ground, on a runway or not, it has landed, and is no jet lined up.
+export function arrivals(arrivingAt, history, rows, now) {
+  for (const ac of rows) {
+    const m = motion(history.get(ac.hex));
+    if (m?.surging) arrivingAt.delete(ac.hex);
+    else if (m?.slowing || (ac.category === 'A7' && typeof ac.alt_baro === 'number')) arrivingAt.set(ac.hex, now);
+  }
 }
 
 function flight(list) {
