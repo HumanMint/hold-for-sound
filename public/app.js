@@ -194,7 +194,10 @@ function showSetup() {
   $('crew').hidden = !site;
   $('floorOut').textContent = form.floor.value;
   $('where').textContent = site ? site.name : 'Choose a location';
-  $('change').textContent = site ? 'Change' : 'Set up';
+  // A clear first step until there is a set, then a gear: its words are still there to be read out (page.css).
+  $('change').className = site ? 'quiet icon' : '';
+  $('change').title = site ? 'Settings' : '';
+  put($('change').firstElementChild, site ? 'Settings' : 'Set up');
   const by = real ? 'the demo sound' : 'the microphone';
   $('levels').textContent = `${form.querySelector('[name=env]:checked').dataset.short}, warns above ${form.floor.value} dBA${mic ? ` (set by ${by})` : ''}`;
   const moved = Math.round(offset);
@@ -687,21 +690,26 @@ form.addEventListener('submit', (e) => {
 });
 
 let applyingCrew = null;
+let copied; // the timer of the tick that says the crew link was copied
 $('crew').addEventListener('click', async () => {
   if (!site) return;
   const url = crewLink(location.href, site, form.env.value, form.floor.value);
-  $('crew-url').hidden = true;
   if (navigator.share) {
     try { await navigator.share({ url }); return; }
     catch (err) { if (err.name === 'AbortError') return; }
   }
   try {
     await navigator.clipboard.writeText(url);
-    $('crew').textContent = 'Copied';
-    setTimeout(() => $('crew').textContent = 'Crew link', 2000);
+    clearTimeout(copied);
+    $('crew').dataset.done = '';
+    $('crew-said').textContent = 'Crew link copied';
+    copied = setTimeout(() => {
+      delete $('crew').dataset.done;
+      $('crew-said').textContent = '';
+    }, 2000);
   } catch {
     $('crew-url').value = url;
-    $('crew-url').hidden = false;
+    $('crew-copy').showModal();
     $('crew-url').select();
   }
 });
