@@ -351,7 +351,7 @@ function aircraft(lat, lon) {
     const kept = { at: Date.now(), fresh: FRESH_MS, was: hit?.was };
     kept.body = feedLine(() => fetchAircraft(lat, lon)).then((data) => {
       if (PUBLIC_HOST) {
-        if (!runwayList) runwayTable(false); // for the next answer: until then this place may be beside a runway
+        if (!runwayList) runwayTable(); // for the next answer: until then this place may be beside a runway
         const runways = runwayList && nearby(runwayList, +lat, +lon);
         kept.was = cadence(data.ac, { lat: +lat, lon: +lon }, Date.now(), kept.was, runways);
         kept.fresh = kept.was.every * 1000;
@@ -390,28 +390,33 @@ async function everything(lat, lon) {
 
 // Runway ends from OurAirports (public domain): fetched once, kept in memory. In public it is fetched at
 // start, for the flight cadence (cadence.js), which takes every place as beside a runway until it has it.
-let runwayRows; // the fetch
+// A failed fetch is not tried again for a minute, whoever asks.
+let runwayRows; // the fetch under way
 let runwayList = null; // its rows, once they have come
 let runwaysFailed = 0;
-// `retry`: try again at once after a failure, as a lookup does; the flight cadence waits 10 minutes.
-async function runwayTable(retry = true) {
+const cells = (line) => line.trimEnd().split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map((cell) => cell.replace(/"/g, ''));
+async function runwayTable() {
+  if (runwayList || Date.now() - runwaysFailed < MIN) return runwayList;
   if (!runwayRows) {
-    if (!retry && Date.now() - runwaysFailed < 10 * MIN) return null;
     seen.count('upstream');
     runwayRows = fetch('https://davidmegginson.github.io/ourairports-data/runways.csv', { signal: AbortSignal.timeout(30000) })
       .then((res) => {
         if (!res.ok) throw new Error(`runways: ${res.status}`);
         return res.text();
       })
-      .then((csv) => (runwayList = csv.split('\n').slice(1).map((line) => line.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map((cell) => cell.replace(/"/g, '')))));
+      .then((csv) => {
+        const [head, ...rows] = csv.split('\n').map(cells);
+        // An error page can come as a success, and must not pass for a world without runways.
+        if (head[2] !== 'airport_ident' || head[7] !== 'closed' || head[9] !== 'le_latitude_deg' || head[16] !== 'he_longitude_deg') throw new Error('runways: not the table');
+        return (runwayList = rows);
+      })
+      .catch(() => {
+        runwaysFailed = Date.now();
+        return null;
+      })
+      .finally(() => (runwayRows = undefined));
   }
-  try {
-    return await runwayRows;
-  } catch {
-    runwayRows = undefined; // the page still works without runways
-    runwaysFailed = Date.now();
-    return null;
-  }
+  return runwayRows;
 }
 // Columns: 2 airport, 7 closed, then id/lat/lon/elevation ft for each end at 8-11 and 14-17. 0.25° is about 15 nm.
 const nearby = (rows, lat, lon) =>
@@ -422,11 +427,13 @@ const nearby = (rows, lat, lon) =>
       elevM: c[11] || c[17] ? (c[11] || c[17]) * 0.3048 : undefined,
       ends: [{ id: c[8], lat: +c[9], lon: +c[10] }, { id: c[14], lat: +c[15], lon: +c[16] }],
     }));
+// The runways near a place, or undefined when they are not known: the page still works then, says that
+// takeoffs are not predicted, and asks again. A slow table is waited for 3 s, and goes on loading.
 async function runwaysNear(lat, lon) {
-  const rows = await runwayTable();
-  return rows ? nearby(rows, lat, lon) : [];
+  const rows = await Promise.race([runwayTable(), new Promise((done) => setTimeout(done, 3000))]);
+  return rows ? nearby(rows, lat, lon) : undefined;
 }
-if (PUBLIC_HOST && !replay) runwayTable(false);
+if (PUBLIC_HOST && !replay) runwayTable();
 
 async function lookUp(q) {
   // Typed coordinates are used as they are, so a location that must stay private never goes to the
@@ -439,7 +446,7 @@ async function lookUp(q) {
   if (!hit) return null;
   // 3 decimals, about 100 m, as for the flight services: the elevation data is no finer than that.
   const { elevation } = await meteoLine(() => getJson(`https://api.open-meteo.com/v1/elevation?latitude=${(+hit.lat).toFixed(3)}&longitude=${(+hit.lon).toFixed(3)}`));
-  return { name: hit.display_name, lat: +hit.lat, lon: +hit.lon, elevM: elevation[0], runways: await runwaysNear(+hit.lat, +hit.lon) };
+  return { name: hit.display_name, lat: +hit.lat, lon: +hit.lon, elevM: elevation[0] };
 }
 
 // Nominatim allows one request a second, so lookups queue up and repeats are answered from memory.
@@ -692,7 +699,9 @@ async function handle(req, res) {
         if (sharing.valid(grant)) activitySeen.search('unavailable');
         throw error;
       }
-      return hit ? json(200, hit) : json(404, { error: 'no match for that address' });
+      // The runways are not held with the lookup: until they are known the answer leaves them out, which is
+      // not the same as none ([]).
+      return hit ? json(200, { ...hit, runways: await runwaysNear(hit.lat, hit.lon) }) : json(404, { error: 'no match for that address' });
     }
     json(404, { error: 'not found' });
   } catch (e) {

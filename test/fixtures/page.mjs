@@ -128,8 +128,8 @@ export async function open(t, { saved, answer }) {
       doc.dispatchEvent(new CustomEvent(name, { detail }));
       await settle();
     },
-    // The banner: its state, word, count and lines, and the slim bar's count and the title.
-    said: () => ({ state: $('status').className, word: $('status').querySelector('.word').textContent, count: $('status').querySelector('.count').textContent, what: $('what').textContent, then: $('then').textContent, bar: $('bar').querySelector('.count').textContent, title: doc.title }),
+    // The banner: its state, word, count and lines, and the slim bar's count and note and the title.
+    said: () => ({ state: $('status').className, word: $('status').querySelector('.word').textContent, count: $('status').querySelector('.count').textContent, what: $('what').textContent, then: $('then').textContent, bar: $('bar').querySelector('.count').textContent, note: $('bar').querySelector('.note').textContent, title: doc.title }),
   };
   return page;
 }

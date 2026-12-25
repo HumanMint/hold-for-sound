@@ -201,3 +201,48 @@ test('a hidden tab that is listening or sharing is never paused', async (t) => {
   await page.tick(1);
   assert.equal(page.said().word, 'Paused');
 });
+
+const RUNWAY = { airport: 'KTST', elevM: 0, ends: [{ id: '09', lat: 34.01, lon: -118.02 }, { id: '27', lat: 34.01, lon: -117.98 }] };
+
+test('while the runways are not known every Clear says so, and they are asked for each minute and taken up in place', async (t) => {
+  let runways;
+  const parked = jet(0, { hex: 'bbb222', lat: 34.011, lon: -118.02, alt_baro: 'ground', gs: 8, track: undefined, true_heading: 180 });
+  const { runways: none, ...site } = saved().site;
+  const page = await open(t, { saved: { ...saved(), site }, answer: (url) => (url.includes('geocode') ? Response.json({ ...site, runways }) : sky([parked])) });
+  const lookups = () => page.asked.filter((url) => url.includes('geocode'));
+  assert.deepEqual(page.said(), { state: 'clear', word: 'Clear', count: '', what: 'Takeoffs not predicted', then: '', bar: '', note: 'Takeoffs not predicted', title: 'Clear · Takeoffs not predicted' });
+  assert.equal(page.$('none').textContent, 'None predicted.');
+  assert.deepEqual(lookups(), ['api/geocode?q=34,-118']);
+  await page.tick(179);
+  assert.equal(lookups().length, 3, 'once a minute');
+  page.events.length = 0;
+  runways = [RUNWAY];
+  await page.tick(1);
+  assert.equal(lookups().length, 4);
+  assert.match(page.said().what, /^until a takeoff at KTST$/);
+  assert.deepEqual(page.events.findLast(([name]) => name === 'update')[1].taxiing, [], 'one on the ground may have landed unseen: as on a first poll');
+  assert.ok(page.events.every(([name, d]) => name !== 'status' || d.state), 'and the data on show is not dropped for it');
+  assert.deepEqual(JSON.parse(page.store.get('hfs')).site.runways, [RUNWAY]);
+  await page.tick(120);
+  assert.equal(lookups().length, 4, 'known: not asked for again');
+});
+
+test('a countdown to the next aircraft says takeoffs are not predicted too, and a hold is only a hold', async (t) => {
+  const { runways, ...site } = saved().site;
+  const page = await open(t, { saved: { ...saved(), site }, answer: (url) => (url.includes('geocode') ? Response.json(site) : sky([jet(14)])) });
+  const { count, what, then, bar, note, title } = page.said();
+  assert.match(count, /^1:\d\d$/);
+  assert.deepEqual([what, bar, note, title], ['Takeoffs not predicted', count, 'Takeoffs not predicted', `Clear ${count} · Takeoffs not predicted`]);
+  assert.match(then, /^Next: TST1/);
+});
+
+test('a saved set with no runways is asked about once more if it was saved when that could mean a failure', async (t) => {
+  for (const [v, asks] of [[undefined, 1], [2, 0]]) {
+    await t.test(async (t) => {
+      const page = await open(t, { saved: { ...saved(), v }, answer: (url) => (url.includes('geocode') ? Response.json(saved().site) : sky([])) });
+      await page.tick(61);
+      assert.equal(page.asked.filter((url) => url.includes('geocode')).length, asks);
+      assert.deepEqual([page.said().count, page.said().what], ['8:00+', 'nothing predicted'], 'none near: nothing is left out');
+    });
+  }
+});
