@@ -115,6 +115,31 @@ test('without PUBLIC_HOST, a pause from adsb.lol leaves adsb.fi in use, and asks
   assert.equal(up.calls().at(-2), 'api.adsb.lol', 'and asks it again once its pause is over');
 });
 
+test('without PUBLIC_HOST, a provider that keeps failing is paused by itself, and the answer is about the first to come back', async (t) => {
+  const LOL = 'api.adsb.lol';
+  const FI = 'opendata.adsb.fi';
+  // One says to wait 6 hours and the other fails, either way round: 502 while it is asked, then its own short pause.
+  await Promise.all([LOL, FI].map(async (failing) => {
+    const up = providers(`(host) => new Response('', host === '${failing}' ? { status: 502 } : { status: 429, headers: { 'retry-after': '21600' } })`);
+    const url = await serve(t, up.env);
+    const ask = (ms) => { up.at(ms); return fetch(`${url}/api/aircraft?lat=34&lon=-118`); };
+    for (const ms of [0, 11_000, 22_000]) assert.equal((await ask(ms)).status, 502);
+    const paused = await ask(30_000);
+    assert.equal(paused.status, 503, 'unavailable, not busy');
+    assert.ok(Number(paused.headers.get('retry-after')) <= 20, paused.headers.get('retry-after'));
+    assert.deepEqual(up.calls(), [LOL, FI, failing, failing]);
+    assert.equal((await ask(50_000)).status, 502);
+    assert.deepEqual(up.calls(), [LOL, FI, failing, failing, failing], 'asked again after 20 s, while the other waits');
+  }));
+  const up = providers((host) => (host === 'api.adsb.lol' ? new Response('', { status: 502 }) : Response.json({ ac: [], now: Date.now() })));
+  const url = await serve(t, up.env);
+  for (const ms of [0, 11_000, 22_000, 30_000]) {
+    up.at(ms);
+    assert.equal((await fetch(`${url}/api/aircraft?lat=34&lon=-118`)).status, 200);
+  }
+  assert.deepEqual(up.calls(), [LOL, FI, LOL, FI, LOL, FI, FI], 'adsb.fi answers alone while adsb.lol is paused');
+});
+
 test('a feed row reaches the page with every field it reads, and no others', async (t) => {
   // The recording's rows, with the rest of what a live feed sends.
   const more = { type: 'adsb_icao', r: 'N123UA', desc: 'BOEING 737-800', ownOp: 'UNITED AIRLINES INC', year: '2004', squawk: '4521', ias: 212, tas: 231, mach: 0.352, wd: 261, ws: 14, oat: 9, tat: 16, track_rate: 0.03, roll: -0.18, mag_heading: 241.52, emergency: 'none', nav_qnh: 1015.2, nav_altitude_fms: 5008, nav_heading: 239.06, nav_modes: ['autopilot'], nic: 8, rc: 186, version: 2, nic_baro: 1, nac_p: 10, nac_v: 2, sil: 3, sil_type: 'perhour', gva: 2, sda: 2, alert: 0, spi: 0, mlat: [], tisb: [], messages: 9000, seen: 0.1, rssi: -21.3, dst: 3.2, dir: 120.4 };
