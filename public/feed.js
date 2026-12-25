@@ -54,6 +54,10 @@ export function pacer() {
   };
 }
 
+// A page left in a hidden tab would ask all day for nobody: it stops once it has been hidden this long
+// (paused() in app.js), and asks again the moment it is shown.
+export const PAUSE_MS = 30 * 60_000;
+
 // In public the server gives the same answer for 10 to 60 s (cadence.js), and says in it for how many
 // seconds more: `left`. A poll that certainly falls before that is over does not ask, and runs on the
 // answer the page holds, as the server would have given it again: the same rows, with a larger `age`.

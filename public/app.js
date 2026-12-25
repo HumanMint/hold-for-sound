@@ -9,7 +9,7 @@ import { status, steady, staleAfter } from './status.js';
 import { locate, blocked, failed, WAIT_MS } from './locate.js';
 import { engine, shape, ENGINE_NAME } from './engine.js';
 import { details, where } from './details.js';
-import { feedResponse, retryIn, pacer, stamp, again, ageOf, setBack } from './feed.js?v=3';
+import { feedResponse, retryIn, pacer, stamp, again, ageOf, setBack, PAUSE_MS } from './feed.js?v=3';
 
 const $ = (id) => document.getElementById(id);
 document.documentElement.dataset.started = ''; // boot.js: the page has started
@@ -95,7 +95,7 @@ document.addEventListener('hfs:share', (e) => {
 //               columns it made in it (read them, never change them), and the passes it filed, each
 //               with `lost: true` if it was not learned from because its track was an estimate. `demo`
 //               marks the demo sound, `stale` old flight data, and `rate` is the sample rate.
-//               Nothing on the page acts on it: share.js records it when the user has sharing on.
+//               share.js records it when the user has sharing on, and a hidden page that listens is not paused.
 //   hfs:timing  from listen.js. detail: { offsets, lag, demo }: how many seconds after (+) or before (-)
 //               its track an aircraft was heard to pass, measured from the curve of its tones (hear.js
 //               `curves`). `offsets` maps hex to that aircraft's own, and `lag` is what the last few
@@ -244,8 +244,21 @@ async function keepAwake() {
 }
 document.addEventListener('visibilitychange', keepAwake);
 
+// Long hidden, with nobody listening through it and no session shared: nothing is asked for, and the page
+// and its title say Paused.
+let turnedAt = Date.now(); // when the page was last shown or hidden
+let heardAt = 0; // when it last listened
+document.addEventListener('hfs:heard', () => (heardAt = Date.now()));
+const paused = () => document.hidden && !shared && Date.now() - Math.max(turnedAt, heardAt) >= PAUSE_MS;
+document.addEventListener('visibilitychange', () => {
+  turnedAt = Date.now();
+  if (document.hidden) return;
+  poll();
+  render();
+});
+
 async function poll() {
-  if (!site || !pace.due(Date.now())) return;
+  if (!site || paused() || !pace.due(Date.now())) return;
   const place = site;
   const turn = ++turns;
   // One request can be slow enough for the next to be answered first. What it brings then, an answer or
@@ -490,6 +503,7 @@ function render() {
   if (redo) return; // what there is to show is for the setting before: work() is about to run, and draws
   if (weather && !freshWeather(weather, Date.now())) clearWeather();
   if (!site) return;
+  if (paused() && lastData) forget(); // what it last knew must not greet whoever comes back
   placeBar();
   const now = Date.now();
   const audible = notHeard(windows, audibility, now);
@@ -499,6 +513,10 @@ function render() {
   if (JSON.stringify(said) !== told) {
     told = JSON.stringify(said);
     send('hfs:status', said);
+  }
+  if (paused()) {
+    put($('feed'), '');
+    return show('', 'Paused', '', '', '');
   }
   if (!state) {
     const waiting = !lastData && !feedError;
