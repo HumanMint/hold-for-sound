@@ -194,7 +194,10 @@ function showSetup() {
   $('crew').hidden = !site;
   $('floorOut').textContent = form.floor.value;
   $('where').textContent = site ? site.name : 'Choose a location';
-  $('change').textContent = site ? 'Change' : 'Set up';
+  // A clear first step until there is a set, then a gear: its words are still there to be read out (page.css).
+  $('change').className = site ? 'quiet icon' : '';
+  $('change').title = site ? 'Settings' : '';
+  put($('change').firstElementChild, site ? 'Settings' : 'Set up');
   const by = real ? 'the demo sound' : 'the microphone';
   $('levels').textContent = `${form.querySelector('[name=env]:checked').dataset.short}, warns above ${form.floor.value} dBA${mic ? ` (set by ${by})` : ''}`;
   const moved = Math.round(offset);
@@ -280,7 +283,7 @@ async function poll() {
     pace.worked();
     work();
     const data = held.answer;
-    $('feed').textContent = `${data.ac.length} aircraft within 30 nm from ${data.source}, at ${clock(lastData)}`;
+    $('feed').textContent = `${clock(lastData)} · ${data.ac.length} aircraft within 30 nm from ${data.source}`; // the time first: a narrow screen cuts the end
   } catch (e) {
     if (late()) return;
     if (held) held.answer = { ...held.answer, left: 0 }; // still what a changed setting is worked out from, but the next poll asks
@@ -289,7 +292,6 @@ async function poll() {
     clearWeather();
     pace.failed(e.retryAfter, Date.now());
     feedError = e.name === 'FeedError' ? e.message : 'Unable to reach flight data. Retrying automatically.';
-    $('feed').textContent = feedError;
     render();
   }
 }
@@ -463,7 +465,7 @@ function list(el, items, now) {
 function pick(li) {
   const on = li.dataset.hex === selected;
   li.classList.toggle('selected', on);
-  li.firstElementChild.setAttribute('aria-pressed', on);
+  li.firstElementChild.setAttribute('aria-expanded', on);
 }
 
 // The feed's own row for each aircraft, for the details of an opened row. One the feed has lost is
@@ -545,12 +547,14 @@ function render() {
     put($('feed'), '');
     return show('', 'Paused', '', '', '');
   }
+  // The countdown goes first, where a narrow screen never cuts it, and says that it retries by itself.
+  const retry = pace.retryAt > now ? `Retry in ${retryIn((pace.retryAt - now) / 1000)}. ` : '';
+  const failure = retry + (retry ? feedError.replace(' Retrying automatically.', '') : feedError);
+  if (feedError) put($('feed'), failure);
   if (!state) {
     const waiting = !lastData && !feedError;
     // The request can work while the feed itself has fallen behind: that is not this device's fault.
-    const retry = pace.retryAt > now ? ` Retry in ${retryIn((pace.retryAt - now) / 1000)}.` : '';
-    const why = (feedError || 'The feed is running behind.') + retry;
-    if (feedError) $('feed').textContent = why;
+    const why = feedError ? failure : 'The feed is running behind.';
     show(
       '',
       waiting ? 'Waiting' : 'No data',
@@ -764,21 +768,26 @@ form.addEventListener('submit', (e) => {
 });
 
 let applyingCrew = null;
+let copied; // the timer of the tick that says the crew link was copied
 $('crew').addEventListener('click', async () => {
   if (!site) return;
   const url = crewLink(location.href, site, form.env.value, form.floor.value);
-  $('crew-url').hidden = true;
   if (navigator.share) {
     try { await navigator.share({ url }); return; }
     catch (err) { if (err.name === 'AbortError') return; }
   }
   try {
     await navigator.clipboard.writeText(url);
-    $('crew').textContent = 'Copied';
-    setTimeout(() => $('crew').textContent = 'Crew link', 2000);
+    clearTimeout(copied);
+    $('crew').dataset.done = '';
+    $('crew-said').textContent = 'Crew link copied';
+    copied = setTimeout(() => {
+      delete $('crew').dataset.done;
+      $('crew-said').textContent = '';
+    }, 2000);
   } catch {
     $('crew-url').value = url;
-    $('crew-url').hidden = false;
+    $('crew-copy').showModal();
     $('crew-url').select();
   }
 });
