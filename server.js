@@ -478,6 +478,7 @@ async function posted(req) {
 let active = 0;
 const callers = new Map(); // public API counts for one minute; at most 5000 callers
 async function handle(req, res) {
+  const came = Date.now();
   res.setHeader('x-robots-tag', 'noindex, nofollow'); // a link shared with friends is not for search engines
   const json = (status, body) => res.writeHead(status, { 'content-type': 'application/json', ...(PUBLIC_HOST ? { 'cache-control': 'no-store' } : {}) }).end(JSON.stringify(body));
   const refuse = (seconds, error) => {
@@ -601,9 +602,10 @@ async function handle(req, res) {
       if (!req.socket.destroyed && sharing.valid(grant) && url.searchParams.get('log') === grant.id) log.frame(grant.id, now, data.ac);
       // age: seconds since the feed took this snapshot. The page uses it to refuse old data and to
       // allow for the delay; a feed that gives no time is taken at its word.
+      // took: seconds spent here on this request, so the page can tell its time on the way (feed.js).
       // left: in public, seconds until this place's next answer. The page need not ask before (feed.js).
       // The weather is the place's that answered: its own would say, by coming later, that the answer was a neighbour's.
-      return json(200, { ...data, left: until && Math.max(0, (until - Date.now()) / 1000), weather: replay ? null : weather(...answering(lat.toFixed(3), lon.toFixed(3)).split(',')), age: now ? Math.max(0, (Date.now() - now) / 1000) : 0 });
+      return json(200, { ...data, left: until && Math.max(0, (until - Date.now()) / 1000), weather: replay ? null : weather(...answering(lat.toFixed(3), lon.toFixed(3)).split(',')), age: now ? Math.max(0, (Date.now() - now) / 1000) : 0, took: (Date.now() - came) / 1000 });
     }
     if (url.pathname === '/api/sharing') {
       if (req.method === 'DELETE') {

@@ -63,8 +63,11 @@ test('a feed request given up on before its answer leaves nothing in the session
   await wait(2500);
   assert.deepEqual(feed(), [], 'nothing was written after the page gave up');
 
-  // One that waits for its answer is kept.
-  assert.equal((await fetch(`${url}/api/aircraft?lat=33.938&lon=-118.440&log=${id}`, { headers })).status, 200);
+  // One that waits for its answer is kept, and is told how long the server had it.
+  const waited = await fetch(`${url}/api/aircraft?lat=33.938&lon=-118.440&log=${id}`, { headers });
+  assert.equal(waited.status, 200);
+  const { took } = await waited.json();
+  assert.ok(took >= 1.4 && took < 3, `${took} s`);
   assert.equal(feed().length, 1);
 });
 

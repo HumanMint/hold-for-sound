@@ -85,3 +85,29 @@ test('a level learned from an update is worked out after the rest of the page ha
   assert.deepEqual(got.slice(0, 2), [null, 20]);
   assert.deepEqual(page.events.filter(([name]) => name === 'status').map(([, d]) => d.state), ['hold'], 'clear for the level before is never sent');
 });
+
+test('an answer that spent 21 s on its way is as old as that, not fresh', async (t) => {
+  let give;
+  const page = await open(t, { saved: saved(), answer: () => (give ? new Response('', { status: 503, headers: { 'retry-after': '60' } }) : new Promise((done) => (give = done))) });
+  await page.tick(21);
+  give(sky([], { age: 1, took: 0.2 }));
+  await page.settle();
+  assert.equal(page.said().word, 'No data');
+});
+
+test('a clock set back does not make old data look current', async (t) => {
+  let up = true;
+  const page = await open(t, { saved: saved(), answer: () => (up ? sky([]) : new Response('', { status: 503, headers: { 'retry-after': '60' } })) });
+  up = false;
+  await page.tick(6);
+  assert.equal(page.said().state, 'clear', 'on data 6 s old');
+  page.setClock(-600_000);
+  await page.tick(1);
+  assert.equal(page.said().state, '');
+  await page.tick(30);
+  assert.equal(page.said().state, '', 'and it stays so for as long as there is no new answer');
+  assert.equal(page.events.findLast(([name]) => name === 'update')[1].dataAt, 0, 'on the map and the timeline too');
+  up = true;
+  await page.tick(65);
+  assert.equal(page.said().state, 'clear', 'an answer since then is taken as ever');
+});
