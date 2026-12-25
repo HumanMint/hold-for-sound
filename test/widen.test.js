@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { widen, LATE_S } from '../public/widen.js';
+import { widen, resettle, LATE_S } from '../public/widen.js';
 import { status, steady } from '../public/status.js';
 
 const T0 = 1_800_000_000_000;
@@ -89,4 +89,12 @@ test('an aircraft whose window turns unsure still holds to the widened end annou
   assert.equal(ws.length, 1);
   assert.equal(ws[0].unsure, undefined);
   assert.equal(status(ws, at(85), at(65)).state, 'hold');
+});
+
+test('a changed setting drops what is still predicted, which is worked out again, and keeps what the feed is late by', () => {
+  const timing = { offsets: {}, lag: 15 };
+  const kept = new Map();
+  widen([win(60, 40, 200, { hex: 'still1' }), win(60, 40, 64, { hex: 'passed' })], at(60), timing, kept);
+  resettle(kept, at(65));
+  assert.deepEqual(widen([], at(65), timing, kept).map((w) => [w.hex, w.end]), [['passed', at(79)]]);
 });

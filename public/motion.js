@@ -86,15 +86,16 @@ export function motion(list) {
 
 // Brings `arrivingAt` (hex -> epoch ms last seen arriving, which the page keeps) up to date with what
 // the aircraft in `rows` have been doing, after remember(). It is how a landing the page never saw on
-// approach is told from a takeoff: a jet braking on the runway has landed, and one that surges there is
-// taking off, whatever it did before. With one report, or a steady speed, it cannot be told, and
+// approach is told from a takeoff: a jet braking on the runway has landed, unless it is climbing (some
+// lose speed as they lift off), and one that surges there is taking off, whatever it did before. With one report, or a steady speed, it cannot be told, and
 // nothing changes: it goes on being warned of as a takeoff. A helicopter in the air counts too: next
 // seen on the ground, on a runway or not, it has landed, and is no jet lined up.
 export function arrivals(arrivingAt, history, rows, now) {
   for (const ac of rows) {
     const m = motion(history.get(ac.hex));
+    const climbing = ac.alt_baro !== 'ground' && (ac.baro_rate ?? ac.geom_rate) > 0;
     if (m?.surging) arrivingAt.delete(ac.hex);
-    else if (m?.slowing || (ac.category === 'A7' && typeof ac.alt_baro === 'number')) arrivingAt.set(ac.hex, now);
+    else if ((m?.slowing && !climbing) || (ac.category === 'A7' && typeof ac.alt_baro === 'number')) arrivingAt.set(ac.hex, now);
   }
 }
 

@@ -229,11 +229,15 @@ test('while the runways are not known every Clear says so, and they are asked fo
 
 test('a countdown to the next aircraft says takeoffs are not predicted too, and a hold is only a hold', async (t) => {
   const { runways, ...site } = saved().site;
-  const page = await open(t, { saved: { ...saved(), site }, answer: (url) => (url.includes('geocode') ? Response.json(site) : sky([jet(14)])) });
+  let rows = [jet(14)];
+  const page = await open(t, { saved: { ...saved(), site }, answer: (url) => (url.includes('geocode') ? Response.json(site) : sky(rows)) });
   const { count, what, then, bar, note, title } = page.said();
   assert.match(count, /^1:\d\d$/);
   assert.deepEqual([what, bar, note, title], ['Takeoffs not predicted', count, 'Takeoffs not predicted', `Clear ${count} · Takeoffs not predicted`]);
   assert.match(then, /^Next: TST1/);
+  rows = [jet(0)];
+  await page.tick(5);
+  assert.deepEqual([page.said().state, page.said().what, page.said().note], ['hold', 'until it is quiet', '']);
 });
 
 test('a saved set with no runways is asked about once more if it was saved when that could mean a failure', async (t) => {
@@ -245,4 +249,93 @@ test('a saved set with no runways is asked about once more if it was saved when 
       assert.deepEqual([page.said().count, page.said().what], ['8:00+', 'nothing predicted'], 'none near: nothing is left out');
     });
   }
+});
+
+test('an aircraft the feed has lost is still held for after the slider or the mic place went away and back', async (t) => {
+  for (const there of [async (page) => { await page.change('floor', '65'); await page.change('floor', '45'); }, async (page) => { await page.change('env', 'stage'); await page.change('env', 'outdoors'); }]) {
+    await t.test(async (t) => {
+      let rows = [jet(0, { alt_baro: 8000 })];
+      const page = await open(t, { saved: saved(), answer: () => sky(rows) });
+      rows = [];
+      await page.tick(5);
+      assert.equal(page.said().what, 'until it is quiet', 'on an estimate');
+      await there(page);
+      assert.equal(page.said().what, 'until it is quiet');
+      await page.tick(12);
+      assert.equal(page.said().state, 'hold');
+    });
+  }
+});
+
+test('an answer that comes once the tab is paused is dropped, and coming back starts afresh', async (t) => {
+  let give;
+  let slow = false;
+  const page = await open(t, { saved: saved(), answer: () => (slow ? new Promise((done) => (give = done)) : sky([])) });
+  await page.show(false);
+  await page.tick(29 * 60 + 50);
+  slow = true;
+  await page.tick(11);
+  assert.equal(page.said().word, 'Paused');
+  page.events.length = 0;
+  give(sky([jet(0)]));
+  await page.settle();
+  assert.deepEqual(page.events, []);
+  await page.show(true); // its own request still waits
+  assert.equal(page.said().word, 'Waiting');
+});
+
+test('a paused tab stays paused when the clock is set back', async (t) => {
+  const page = await open(t, { saved: saved(), answer: () => sky([]) });
+  await page.show(false);
+  await page.tick(30 * 60 + 1);
+  const asked = page.asked.length;
+  page.setClock(-600_000);
+  await page.tick(5);
+  assert.deepEqual([page.said().word, page.asked.length], ['Paused', asked]);
+});
+
+test('runways that come while the flight data is old leave it saying so', async (t) => {
+  let runways;
+  const parked = jet(0, { hex: 'bbb222', lat: 34.011, lon: -118.02, alt_baro: 'ground', gs: 8, track: undefined, true_heading: 180 });
+  const { runways: none, ...site } = saved().site;
+  let up = true;
+  const page = await open(t, { saved: { ...saved(), site }, answer: (url) => (url.includes('geocode') ? Response.json({ ...site, runways }) : up ? sky([parked]) : new Response('', { status: 503, headers: { 'retry-after': '20' } })) });
+  up = false;
+  await page.tick(480);
+  runways = [RUNWAY];
+  await page.tick(61);
+  assert.deepEqual(JSON.parse(page.store.get('hfs')).site.runways, [RUNWAY]);
+  assert.equal(page.said().word, 'No data');
+  assert.match(page.said().then, /^Last data 9:\d\d ago/);
+  up = true;
+  await page.tick(65);
+  assert.equal(page.said().state, 'clear');
+  assert.deepEqual(page.events.findLast(([name]) => name === 'update')[1].taxiing, [], 'the first answer since is a first look again');
+});
+
+test('a slow answer does not hide a failure since', async (t) => {
+  let give;
+  let n = 0;
+  const page = await open(t, { saved: saved(), answer: () => (++n === 1 ? sky([]) : n === 2 ? new Promise((done) => (give = done)) : new Response('', { status: 429, headers: { 'retry-after': '3600' } })) });
+  await page.tick(27);
+  const { then } = page.said();
+  assert.match(then, /Retry in 59m/);
+  const asked = n;
+  give(sky([], { age: 1, took: 0.1 }));
+  await page.settle();
+  await page.tick(1);
+  assert.match(page.said().then, /Retry in 59m/);
+  await page.tick(5);
+  assert.equal(n, asked, 'and the provider is still left alone');
+});
+
+test('a hold widened outdoors does not follow the microphone onto a soundstage', async (t) => {
+  const page = await open(t, { saved: { ...saved(), floor: '20' }, answer: () => sky([jet(0, { alt_baro: 20_000, gs: 300 })]) });
+  await page.send('hfs:timing', { offsets: {}, lag: 15 });
+  await page.tick(5);
+  assert.equal(page.said().what, 'until it is quiet');
+  await page.change('env', 'stage');
+  assert.equal(page.said().what, 'checking it is quiet');
+  await page.tick(20);
+  assert.equal(page.said().state, 'clear');
 });

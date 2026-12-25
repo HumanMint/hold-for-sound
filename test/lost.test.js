@@ -22,9 +22,9 @@ function watch(env = 'outdoors') {
   const known = new Map();
   return {
     known,
-    poll(s, rows, age = 0) {
+    poll(s, rows, age = 0, place = env) {
       const now = T0 + s * 1000;
-      const { tracks, windows } = follow(known, rows, now, site, () => ({ ...ENVIRONMENTS[env], loss: ENVIRONMENTS[env].loss + (env === 'outdoors' ? 4 : 0), runways }), age);
+      const { tracks, windows } = follow(known, rows, now, site, () => ({ ...ENVIRONMENTS[place], loss: ENVIRONMENTS[place].loss + (place === 'outdoors' ? 4 : 0), runways }), age);
       const sec = (ms) => (ms - T0) / 1000;
       return { now, tracks, windows: windows.map((w) => ({ ...w, start: now + w.startS * 1000, end: now + w.endS * 1000, from: sec(now + w.startS * 1000), to: sec(now + w.endS * 1000) })) };
     },
@@ -83,7 +83,7 @@ test('an aircraft lost in the middle of its pass keeps its hold to the predicted
   }
   const after = page.poll(Math.ceil(w.to / 5) * 5 + 5, []);
   assert.deepEqual([after.windows, state(after)], [[], 'clear']);
-  assert.equal(page.known.size, 0);
+  assert.deepEqual([page.poll(140 + CAP_S, []).windows, page.known.size], [[], 0], 'and is forgotten when an estimate would have run out');
 });
 
 test('an estimate runs out after two minutes, so a hold on it always ends', () => {
@@ -144,7 +144,7 @@ test('an estimate runs out after two minutes, so a hold on it always ends', () =
   assert.deepEqual(done.poll(CAP_S, []).windows, []);
 });
 
-test('an aircraft that will not be heard before its estimate runs out is not kept', () => {
+test('an aircraft that will not be heard before its estimate runs out is not shown, and is forgotten then', () => {
   const page = watch();
   const away = { ...inbound, hex: 'away01', track: 180 }; // flying away: never audible
   const near = { ...at(inbound, 60), hex: 'near01' }; // a minute closer than `inbound`
@@ -155,7 +155,8 @@ test('an aircraft that will not be heard before its estimate runs out is not kep
   // All three leave the feed. Only the one that will be heard within two minutes is carried on.
   const gone = page.poll(5, []);
   assert.deepEqual([gone.tracks.map((w) => w.hex), gone.windows.map((w) => w.hex)], [['near01'], ['near01']]);
-  assert.deepEqual([...page.known.keys()], ['near01'], 'and the others are forgotten, not worked out again every poll');
+  const after = page.poll(CAP_S + 1, []);
+  assert.deepEqual([after.tracks, after.windows.filter((w) => w.hex !== 'near01'), page.known.has('away01'), page.known.has('abc123')], [[], [], false, false]);
 });
 
 test('a fresh report replaces the estimate at once, and nothing is counted twice', () => {
@@ -245,10 +246,16 @@ test('a takeoff under way is carried on, and one lined up and lost cannot be tol
   assert.deepEqual(back.windows.map((w) => [w.phase, !!w.unsure]), [['taking off from', false]]);
   assert.equal(status(back.windows, back.now, back.now).unsure, undefined);
 
+  // Nor does it clear for good because the mic place was changed for a moment.
+  const moved = watch();
+  moved.poll(0, [{ ...waiting, lon: lon(-2000), true_heading: 270 }]);
+  assert.deepEqual(moved.poll(5, [], 0, 'stage').windows, []);
+  assert.equal(moved.poll(10, []).windows[0]?.unsure, true);
+
   // One whose takeoff would not be heard is forgotten, not kept as a doubt.
   const far = watch('stage');
   far.poll(0, [{ ...waiting, lon: lon(-2000), true_heading: 270 }]); // lined up on 27, taking off away from the site
-  assert.deepEqual([far.poll(5, []).windows, far.known.size], [[], 0]);
+  assert.deepEqual([far.poll(5, []).windows, far.poll(CAP_S, []).windows, far.known.size], [[], [], 0]);
 });
 
 test('an answer kept a minute does not make an old position a report: lost is measured from the answer', () => {

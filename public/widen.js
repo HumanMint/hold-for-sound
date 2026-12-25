@@ -44,6 +44,12 @@ export function widen(audible, now, timing, kept) {
   return [...out.values()].sort((a, b) => a.start - b.start);
 }
 
+// The mic place or the level was changed at `now`: what is still predicted is worked out again for that,
+// so it is not kept from before. One past its own end is: only what the feed is late by is left of it.
+export function resettle(kept, now) {
+  for (const [hex, k] of kept) if (k.at + k.win.endS * 1000 > now) kept.delete(hex);
+}
+
 // A kept window as at `now`: its seconds counted from now, and its path's too.
 function shifted({ win, at }, now) {
   const dt = (now - at) / 1000;
