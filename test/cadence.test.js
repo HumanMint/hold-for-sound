@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cadence as decide, FAST_S, SLOW_S, RUNWAY_S, NEAR_KM } from '../cadence.js';
+import { cadence as decide, FAST_S, SLOW_S, RUNWAY_S, READY_S, NEAR_KM } from '../cadence.js';
 import { staleAfter } from '../public/status.js';
 
 const place = { lat: 34, lon: -118 };
@@ -70,6 +70,25 @@ test('a quiet sky beside a runway is asked about every 30 s, and trusted for 40 
   assert.equal(every([], T, undefined, long), RUNWAY_S, 'measured to the runway, not to its ends');
   // What is busy elsewhere is busy here too.
   assert.equal(every([south(50)], T, undefined, runwaySouth(2)), FAST_S);
+});
+
+test('an aircraft at the end of a runway beside the place is asked about every 4 s, while something taxies', () => {
+  const rw = runwaySouth(2); // its west end is 2 km due south
+  const at = (km, gs, hex = 'abc123') => south(km, { hex, alt_baro: 'ground', gs });
+  assert.equal(READY_S, 4);
+  const first = cadence([at(2.05, 0)], place, T, undefined, rw);
+  assert.equal(first.every, READY_S, 'lined up, just seen');
+  assert.equal(every([at(2.25, 12)], T, undefined, rw), READY_S, 'coming up to it, 250 m off');
+  assert.equal(every([at(2.5, 12)], T, undefined, rw), FAST_S, 'taxiing 500 m from it');
+  assert.equal(every([at(2.05, 12)], T, undefined, null), FAST_S, 'runways not known yet');
+  assert.equal(every([at(6.05, 12)], T, undefined, runwaySouth(6)), FAST_S, 'at a runway 6 km away');
+  assert.equal(every([south(2.05, { ft: 200, gs: 140 })], T, undefined, rw), FAST_S, 'crossing the end in the air');
+  // It stays there, nothing else moves: 4 s for 5 minutes, 10 s to 10 minutes, then it is parked.
+  const still = (min) => every([at(2.05, 0)], T + min * 60_000, first, rw);
+  assert.deepEqual([4.9, 5.1, 9.9, 10.1].map(still), [READY_S, FAST_S, FAST_S, RUNWAY_S]);
+  // Another one taxiing by starts the 5 minutes again.
+  assert.equal(every([at(2.05, 0), at(4, 15, 'bbb222')], T + 9 * 60_000, first, rw), READY_S);
+  assert.equal(staleAfter(READY_S), 20_000, 'trusted as long as a 10 s answer');
 });
 
 test('an answer is quiet only when it would be from any place it also serves, up to 160 m away', () => {

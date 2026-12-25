@@ -134,7 +134,7 @@ test('running on held answers, pages get each new one on the same poll as when t
     }
     return { got, asks };
   };
-  for (const [every, most] of [[10, 0.7], [30, 0.3], [60, 0.15]]) {
+  for (const [every, most] of [[4, 1.01], [10, 0.7], [30, 0.3], [60, 0.15]]) {
     const always = watch(every, false);
     const held = watch(every, true);
     assert.deepEqual(held.got, always.got, `${every} s: no answer later, and none more from the provider`);
