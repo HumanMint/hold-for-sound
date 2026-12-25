@@ -102,15 +102,23 @@ setInterval(() => {
 // under r/<release>/, which is stripped here: a new release is a new address for every file they load,
 // so no browser can run a copy cached from an earlier one. The release is a hash of public/, worked out
 // at start in public mode and on each page otherwise, so nobody has to remember to change it.
+// In public mode browsers keep the current release's files for a year, so what is served is what was
+// hashed: public/ is read once, at start, and a file replaced on disk waits for the restart.
 const RELEASE_DIR = new URL('public/', import.meta.url);
-function releaseOf() {
+function releaseOf(files) {
   const hash = createHash('sha256');
   for (const name of readdirSync(RELEASE_DIR, { recursive: true }).map(String).sort()) {
-    try { hash.update(name).update(readFileSync(new URL(name, RELEASE_DIR))); } catch {} // a folder
+    try {
+      hash.update(name);
+      const body = readFileSync(new URL(name, RELEASE_DIR));
+      hash.update(body);
+      files?.set(name, body);
+    } catch {} // a folder
   }
   return hash.digest('hex').slice(0, 12);
 }
-const RELEASE = PUBLIC_HOST && releaseOf();
+const FILES = new Map(); // public mode only: each file's name and bytes
+const RELEASE = PUBLIC_HOST && releaseOf(FILES);
 const TYPES = { html: 'text/html', js: 'text/javascript', css: 'text/css', svg: 'image/svg+xml', png: 'image/png', woff2: 'font/woff2', json: 'application/json' };
 
 // Both feeds are free, need no key, and return the same readsb JSON. The second is the fallback, and
@@ -550,12 +558,14 @@ async function handle(req, res) {
     const name = url.pathname === '/' ? 'index.html' : url.pathname.slice(1).replace(/^r\/[\w-]+\//, '');
     const type = TYPES[name.split('.').pop()];
     if (type && /^[\w-]+([./][\w-]+)*$/.test(name)) {
-      let body = await readFile(new URL(`public/${name}`, import.meta.url)).catch(() => null);
+      let body = PUBLIC_HOST ? FILES.get(name) : await readFile(new URL(name, RELEASE_DIR)).catch(() => null);
       if (body && name === 'index.html') {
         seen.count('pages');
         body = body.toString().replaceAll('r/RELEASE/', `r/${RELEASE || releaseOf()}/`);
       }
-      if (body) return res.writeHead(200, { 'content-type': type, 'cache-control': PUBLIC_HOST ? 'no-store' : 'no-cache' }).end(body);
+      // `private`: a CDN must not keep them, or it would hand them out without the password's cookie.
+      const keep = PUBLIC_HOST && type !== TYPES.html && url.pathname.startsWith(`/r/${RELEASE}/`);
+      if (body) return res.writeHead(200, { 'content-type': type, 'cache-control': keep ? 'private, max-age=31536000, immutable' : PUBLIC_HOST ? 'no-store' : 'no-cache' }).end(body);
     }
     if (url.pathname === '/api/aircraft') {
       seen.count('api');
