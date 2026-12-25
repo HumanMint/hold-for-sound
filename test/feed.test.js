@@ -155,5 +155,5 @@ test('running on held answers, pages get each new one on the same poll as when t
   // A shared session is kept by the server only as it answers, and a failure drops the answer held.
   const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
   assert.ok(app.includes('if (shared || !again(held, asked)) {'));
-  assert.match(app, /catch \(e\) \{\n    if \(site !== place\) return;\n    if \(held\) held.answer = \{ \.\.\.held\.answer, left: 0 \};/);
+  assert.match(app, /catch \(e\) \{\n    if \(late\(\)\) return;\n    if \(held\) held.answer = \{ \.\.\.held\.answer, left: 0 \};/);
 });
