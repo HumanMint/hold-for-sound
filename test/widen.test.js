@@ -19,8 +19,8 @@ function page(timing) {
       windows = widen(audible, at(s), timing, kept);
       return windows;
     },
-    banner(s, polledAt) {
-      shown = steady(status(windows, at(s), polledAt), at(s), shown, polledAt);
+    banner(s, dataAt) {
+      shown = steady(status(windows, at(s), dataAt), at(s), shown, dataAt);
       return shown;
     },
   };

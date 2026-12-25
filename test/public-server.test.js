@@ -11,7 +11,7 @@ import { gunzipSync } from 'node:zlib';
 import { read } from '../log.js';
 import { feedResponse } from '../public/feed.js';
 
-// Every test server answers the runway table from TEST_RUNWAYS (none, unless a test gives some).
+// Every test server answers the runway table from TEST_RUNWAYS (no runways, unless a test gives some).
 const RUNWAYS = new URL('fixtures/runways.mjs', import.meta.url).pathname;
 // Exercise the actual server and its environment, not a second copy of the request guard.
 async function server(t, extra = {}, cwd = new URL('..', import.meta.url)) {
@@ -552,6 +552,38 @@ test('while an aircraft is at the end of a runway beside a place its answer serv
   await up.at(15_000);
   await ask(34);
   assert.equal(await up.count(), 4);
+});
+
+test('a runway table that cannot be had is unknown, never none, and is tried again a minute later for everyone', async (t) => {
+  // Refused at start, an error page that says 200 a minute on, and slow the minute after.
+  const up = await upstream(t, `(url) => {
+    if (url.includes('elevation')) return Response.json({ elevation: [12] });
+    const at = Date.now() - realNow();
+    if (at < 60_000) return new Response('', { status: 503 });
+    if (at < 120_000) return new Response('<html>Sorry</html>');
+    return new Promise((done) => setTimeout(done, 3500, new Response(${JSON.stringify(RUNWAY_CSV)})));
+  }`);
+  const s = await server(t, { ...up.env, TEST_RUNWAYS: 'own' });
+  const ask = async (sec, lat = 34) => {
+    await up.at(sec * 1000);
+    const from = performance.now();
+    const res = await s.request(`/api/geocode?q=${lat},-118`);
+    assert.equal(res.status, 200);
+    const place = JSON.parse(res.body);
+    assert.equal(place.elevM, 12);
+    return { runways: place.runways, took: performance.now() - from, calls: await up.count() };
+  };
+  assert.deepEqual([(await ask(0)).runways, (await ask(30)).calls], [undefined, 2], 'asked for at start, and the elevation: no more within the minute');
+  const page = await ask(61);
+  assert.deepEqual([page.runways, page.calls], [undefined, 3], 'the lookup is remembered, and the table asked for again');
+  assert.deepEqual([(await ask(90)).calls, (await ask(119)).runways], [3, undefined]);
+  const slow = await ask(122);
+  assert.deepEqual([slow.runways, slow.calls], [undefined, 4]);
+  assert.ok(slow.took > 2800 && slow.took < 3400, `${slow.took} ms`);
+  await new Promise((done) => setTimeout(done, 800));
+  const known = await ask(123);
+  assert.deepEqual([known.runways.map((r) => r.airport), known.calls], [['KTST'], 4], 'it went on loading');
+  assert.deepEqual((await ask(123, 35)).runways, [], 'a place with none near it is told so');
 });
 
 test('a place nobody asks about is forgotten a minute after its answer runs out, ten where aircraft are on the ground', async (t) => {

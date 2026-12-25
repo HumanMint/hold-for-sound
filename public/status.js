@@ -44,21 +44,27 @@ export function status(windows, now, lastData, staleMs = STALE_MS) {
 }
 
 export const SETTLE_MS = 10_000; // how long a hold that stopped early is kept up before it is called clear
-const CONFIRM_MS = 6000; // the longest a hold that ended on time waits for newer flight data to agree
+// The longest a hold waits for newer flight data to agree that it is over. An answer the server keeps
+// for 10 s is replaced within 15 s (the page polls every 5 s) and is a second or two old: this leaves
+// room for that, and is also when such an answer stops being trusted, so with no newer data the wait
+// ends in no data and not in clear. It is no longer for one kept 30 or 60 s: the server keeps an answer
+// that long only when nothing in it could come near.
+export const CONFIRM_MS = STALE_MS;
 
 // A hold is not called over on the first sign of it. A borderline aircraft can drop out of the
 // predictions for a poll or two, and a fresh report of an aircraft the feed had lost can end the
 // hold sooner than the estimate said (lost.js): so a hold that stops well before it was due
 // (`early`) is kept up for 10 s. One that ends on time was timed by a prediction made before it
-// ended, and the next one often adds a second or two: so it is kept up until flight data newer than
-// its end agrees. `was` is what this returned last time, or null, and `polledAt` is when the newest
-// flight data arrived. While it is holding on, the result has `checking: true`, and `until` is the
-// latest the wait can end.
-export function steady(s, now, was, polledAt = now) {
+// ended, and the next one often adds a second or two. Either is kept up until flight data newer than
+// its end agrees. `was` is what this returned last time, or null, and `dataAt` is the moment the newest
+// flight data describes: a poll that ran on an answer from before the end agrees to nothing. While it
+// is holding on, the result has `checking: true`, and `until` is the latest the wait can end.
+export function steady(s, now, was, dataAt = now) {
   if (s.state === 'hold' || !s.state || was?.state !== 'hold') return s; // holding, no data, or nothing to hold on to
   const lostAt = was.checking ? was.lostAt : now;
   const due = was.checking ? was.due : was.until; // when the hold was predicted to end
   const early = due - lostAt >= 3000;
-  if (early ? now - lostAt >= SETTLE_MS : polledAt >= due || now - lostAt >= CONFIRM_MS) return s;
-  return { state: 'hold', checking: true, early, lostAt, due, until: lostAt + (early ? SETTLE_MS : CONFIRM_MS), current: was.current, next: s.next };
+  const waited = now - lostAt;
+  if (waited >= CONFIRM_MS || (dataAt >= (early ? lostAt : due) && (!early || waited >= SETTLE_MS))) return s;
+  return { state: 'hold', checking: true, early, lostAt, due, until: lostAt + (early && dataAt >= lostAt ? SETTLE_MS : CONFIRM_MS), current: was.current, next: s.next };
 }

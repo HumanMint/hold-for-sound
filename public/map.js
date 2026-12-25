@@ -3,7 +3,7 @@
 import { windReadout } from './map-wind.js';
 import { CLASS_NAME, located, local } from './predict.js';
 import { STALE_MS, SOON_MS } from './status.js'; // when the page stops trusting its data, and when "clear" becomes "heads up"
-import { metresPerPixel, zoomFor, tiles, toScreen, sample, edge, overlaps, hit, place, labelSides, ringStep, compass, CUT_M, easeOut, morph, heardOn, heardNow, clocks, moving, trustLeftS } from './map-geo.js';
+import { metresPerPixel, zoomFor, tiles, toScreen, sample, edge, overlaps, hit, place, labelSides, ringStep, compass, CUT_M, easeOut, morph, heardOn, heardNow, clocks, moving, trustLeftS, wording } from './map-geo.js';
 
 // Free, keyless basemap, fetched by the browser. OpenStreetMap's tile policy asks for a visible credit,
 // the browser's own caching and Referer, and only the tiles being looked at. This map never pans, so
@@ -506,24 +506,13 @@ function draw() {
 }
 
 // The words around the drawing: the notice, the selected aircraft's caption, and the text description.
+const notice = (text) => put($('.map-notice'), text);
 function words() {
   const now = Date.now();
   const stale = last && isStale(now);
   frame.classList.toggle('map-empty', !last || last.dataAt === 0);
-  frame.classList.toggle('map-stale', !!stale);
-  put(
-    $('.map-notice'),
-    last?.dataAt === 0 ? 'No flight data for this location yet.' : !last
-      ? performance.now() < 1500 // a saved address brings its first update almost at once: don't flash this
-        ? ''
-        : 'No flight data yet.'
-      : stale
-        ? `No flight data for ${mmss(now - (last.dataAt ?? last.at))}. Positions are old.`
-        : craft.length
-          ? ''
-          : 'No aircraft in range.',
-  );
-  if (!last) return;
+  frame.classList.toggle('map-stale', !!stale && last.dataAt !== 0);
+  if (!last) return notice(performance.now() < 1500 ? '' : 'No flight data yet.'); // a saved address brings its first update almost at once: don't flash this
 
   const near = (m) => `${(Math.hypot(m.x, m.y) / 1000).toFixed(1)} km ${compass(m.x, m.y)}`; // on the map, where the set is plain to see
   const far = (m) => `${near(m)} of the set`; // read out
@@ -548,12 +537,14 @@ function words() {
     .sort((a, b) => a.win.start - b.win.start)
     .slice(0, 6)
     .map((x) => `${name(x)}, ${far(drawn.get(x.hex) ?? x.at)}, ${x.win.start <= now ? (x.hex === quiet ? 'not heard' : 'heard now') : `heard in ${mmss(x.win.start - now)}`}${x.lost ? ' (estimate: contact lost)' : ''}`);
+  const say = wording(craft, coming, last, banner, now);
+  notice(last.dataAt === 0 ? 'No flight data for this location yet.' : stale ? `No flight data for ${mmss(now - (last.dataAt ?? last.at))}. Positions are old.` : say.notice);
   put(
     $('.map-says'),
     last.dataAt === 0 ? 'No flight data for this location yet.' : stale
       ? 'No flight data. The positions on the map are old.'
       : `North is up and the set is in the middle. The map reaches ${Math.round((Math.min(view.w, view.h) / 2) * view.mpp / 1000)} km in every direction. ` +
-          `${craft.length} aircraft in range. ${coming.length ? `Predicted to be heard: ${coming.join('; ')}.` : 'None predicted to be heard.'}`,
+          say.says,
   );
 }
 
@@ -734,6 +725,7 @@ document.addEventListener('hfs:status', (e) => {
   banner = e.detail.state;
   quiet = e.detail.notHeard ?? null;
   draw();
+  words();
 });
 still.addEventListener('change', () => {
   if (still.matches) for (const map of [slip, reshape]) map.clear(); // stop where the new prediction is, now

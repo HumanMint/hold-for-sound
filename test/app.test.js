@@ -1,0 +1,248 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { open, saved, sky, jet } from './fixtures/page.mjs';
+
+// What the page says over time, from app.js itself on a page with nothing real in it (fixtures/page.mjs).
+
+// A public server's answers: one kept for 10 s, and its age and what is left of it as each request comes.
+const cached = (rows, every = 10) => {
+  let hit = null;
+  return () => {
+    const now = Date.now();
+    if (!hit || now - hit.at >= every * 1000) hit = { at: now, ac: rows(now) };
+    return sky(hit.ac, { every, age: (now - hit.at) / 1000 + 1, left: every - (now - hit.at) / 1000, weather: { at: now } });
+  };
+};
+// A jet that flies over the set at 250 kt, reported where it is.
+const over = (km, from = Date.now()) => (now) => [jet(km - 0.1286 * ((now - from) / 1000))];
+
+test('a hold that has ended is kept up until flight data newer than its end, not only another poll', async (t) => {
+  const start = Date.parse('2026-12-25T12:00:00Z');
+  const page = await open(t, { saved: saved(), answer: cached(over(8, start)) });
+  let last = page.said();
+  let due = 0;
+  let clearAt = 0;
+  for (let s = 0; s < 240 && !clearAt; s++) {
+    await page.tick(1);
+    const said = page.said();
+    if (last.state === 'hold' && said.what === 'checking it is quiet' && !due) due = page.now();
+    if (due && said.state !== 'hold') clearAt = page.now();
+    last = said;
+  }
+  assert.ok(due && clearAt, 'it held, checked, and ended');
+  assert.equal(last.state, 'clear');
+  const update = page.events.findLast(([name, d]) => name === 'update' && d.at <= clearAt)[1];
+  assert.ok(update.dataAt >= due - 1000, `cleared on data ${(due - update.dataAt) / 1000} s older than the end of the hold`);
+  assert.ok(clearAt - due <= 17_000, `${(clearAt - due) / 1000} s`);
+});
+
+test('a changed mic place, level or learned level is worked out at once, with the provider failing', async (t) => {
+  // An airliner overhead 6 km up: nothing on a soundstage or for a noisy set, and heard outdoors on a quiet one.
+  let up = true;
+  const high = jet(0, { alt_baro: 20_000, gs: 300 });
+  const page = await open(t, { saved: { ...saved(), env: 'stage', floor: '40' }, answer: () => (up ? sky([high]) : new Response('', { status: 503, headers: { 'retry-after': '60' } })) });
+  assert.equal(page.said().state, 'clear');
+  up = false;
+  await page.tick(6);
+  const asked = page.asked.length;
+  assert.equal(page.said().state, 'clear', 'paused, on data 6 s old');
+  const dataAt = page.events.findLast(([name]) => name === 'update')[1].dataAt;
+
+  page.events.length = 0;
+  await page.change('env', 'outdoors'); // the level goes to that place's own, 45
+  await page.change('floor', '20');
+  assert.equal(page.said().state, 'hold');
+  const updates = page.events.filter(([name]) => name === 'update').map(([, d]) => d);
+  assert.deepEqual([updates.at(-1).env, updates.at(-1).floor, updates.at(-1).weather], ['outdoors', 20, null]);
+  assert.ok(updates.every((d) => d.dataAt === dataAt), 'and the data is no newer for it');
+  assert.ok(!page.events.some(([name, d]) => name === 'status' && d.state === 'clear' ), 'never clear in between');
+  assert.equal(page.asked.length, asked, 'without asking a paused provider');
+
+  // The microphone learns that nothing under 65 dBA is noticed here, then less.
+  await page.send('hfs:tune', { floor: 65, trim: {} });
+  await page.tick(9);
+  assert.equal(page.said().what, 'checking it is quiet');
+  await page.send('hfs:tune', { floor: 20, trim: {} });
+  assert.equal(page.said().what, 'until it is quiet');
+
+  await page.tick(10);
+  assert.equal(page.said().state, '', 'the outage is still an outage');
+  await page.change('floor', '65');
+  assert.equal(page.said().word, 'No data');
+});
+
+test('a level learned from an update is worked out after the rest of the page has had that update', async (t) => {
+  const page = await open(t, { saved: saved(), answer: () => sky([jet(0, { alt_baro: 20_000, gs: 300 })]) });
+  const got = [];
+  let told = false;
+  page.doc.addEventListener('hfs:update', (e) => {
+    if (!told) page.doc.dispatchEvent(new CustomEvent('hfs:tune', { detail: { floor: 20, trim: {} } }));
+    told = true;
+    got.push(e.detail.learned);
+  });
+  page.events.length = 0;
+  await page.tick(5);
+  assert.deepEqual(got.slice(0, 2), [null, 20]);
+  assert.deepEqual(page.events.filter(([name]) => name === 'status').map(([, d]) => d.state), ['hold'], 'clear for the level before is never sent');
+});
+
+test('an answer that spent 21 s on its way is as old as that, not fresh', async (t) => {
+  let give;
+  const page = await open(t, { saved: saved(), answer: () => (give ? new Response('', { status: 503, headers: { 'retry-after': '60' } }) : new Promise((done) => (give = done))) });
+  await page.tick(21);
+  give(sky([], { age: 1, took: 0.2 }));
+  await page.settle();
+  assert.equal(page.said().word, 'No data');
+});
+
+test('a clock set back does not make old data look current', async (t) => {
+  let up = true;
+  const page = await open(t, { saved: saved(), answer: () => (up ? sky([]) : new Response('', { status: 503, headers: { 'retry-after': '60' } })) });
+  up = false;
+  await page.tick(6);
+  assert.equal(page.said().state, 'clear', 'on data 6 s old');
+  page.setClock(-600_000);
+  await page.tick(1);
+  assert.equal(page.said().state, '');
+  await page.tick(30);
+  assert.equal(page.said().state, '', 'and it stays so for as long as there is no new answer');
+  assert.equal(page.events.findLast(([name]) => name === 'update')[1].dataAt, 0, 'on the map and the timeline too');
+  up = true;
+  await page.tick(65);
+  assert.equal(page.said().state, 'clear', 'an answer since then is taken as ever');
+});
+
+test('an answer or a failure that comes after a newer answer changes nothing', async (t) => {
+  for (const slow of [() => sky([], { source: 'the slow one' }), () => new Response('', { status: 503, headers: { 'retry-after': '60' } })]) {
+    await t.test(async (t) => {
+      let give;
+      let n = 0;
+      const page = await open(t, { saved: saved(), answer: () => (++n === 2 ? new Promise((done) => (give = done)) : sky([jet(0)], n > 2 ? { left: 10, weather: { at: Date.now() } } : {})) });
+      await page.tick(10); // the second poll, at 5 s, still waits; the third has its answer
+      assert.equal(n, 3);
+      assert.equal(page.said().state, 'hold');
+      page.events.length = 0;
+      give(slow());
+      await page.settle();
+      assert.equal(page.said().state, 'hold');
+      assert.match(page.$('feed').textContent, /^1 aircraft .* from api\.adsb\.lol/);
+      assert.deepEqual(page.events, []);
+      await page.tick(5);
+      assert.equal(n, 3, 'the newer answer is still the one held: nothing to ask');
+    });
+  }
+});
+
+test('changing the set takes the old one\'s Clear down at once, not at the next second', async (t) => {
+  const page = await open(t, { saved: saved(), answer: (url) => (url.includes('geocode') ? Response.json({ name: 'Elsewhere', lat: 35, lon: -118, elevM: 0, runways: [] }) : url.includes('lat=35') ? new Promise(() => {}) : sky([])) });
+  assert.equal(page.said().state, 'clear');
+  page.form.q.value = 'Elsewhere';
+  page.form.requestSubmit();
+  await page.settle();
+  assert.equal(page.$('where').textContent, 'Elsewhere');
+  assert.deepEqual([page.said().state, page.said().title, page.said().what], ['', 'Waiting', 'for flight data']);
+});
+
+test('a crew link with other settings for the same set is worked out at once, with the provider paused', async (t) => {
+  let up = true;
+  const page = await open(t, {
+    saved: { ...saved(), env: 'stage', floor: '40' },
+    answer: (url) => (url.includes('geocode') ? Response.json(saved().site) : up ? sky([jet(0, { alt_baro: 20_000, gs: 300 })]) : new Response('', { status: 503, headers: { 'retry-after': '60' } })),
+  });
+  up = false;
+  await page.tick(6);
+  assert.equal(page.said().state, 'clear');
+  location.hash = '#set=34.0000,-118.0000&env=outdoors&level=20';
+  page.win.dispatchEvent(new Event('hashchange'));
+  page.$('crew-confirm').returnValue = 'use';
+  page.$('crew-confirm').dispatchEvent(new Event('close'));
+  await page.settle();
+  assert.equal(page.said().state, 'hold');
+});
+
+test('a tab hidden for 30 minutes stops asking and says Paused, and asks at once when shown', async (t) => {
+  const page = await open(t, { saved: saved(), answer: () => sky([]) });
+  await page.show(false);
+  await page.tick(29 * 60);
+  assert.equal(page.said().title, 'Clear 8:00+');
+  await page.tick(61);
+  const asked = page.asked.length;
+  assert.deepEqual([page.said().state, page.said().title, page.said().word, page.$('feed').textContent], ['', 'Paused', 'Paused', '']);
+  await page.tick(3600);
+  assert.equal(page.asked.length, asked);
+  assert.equal(page.said().title, 'Paused');
+  assert.ok(page.events.filter(([name]) => name === 'status').at(-1)[1].state === '' && page.events.findLast(([name]) => name === 'update')[1].dataAt === 0, 'on the map and the timeline too');
+  page.events.length = 0;
+  await page.show(true);
+  assert.equal(page.asked.length, asked + 1);
+  assert.equal(page.said().state, 'clear');
+  assert.deepEqual(page.events.map(([name]) => name), ['update', 'status'], 'nothing is said of before');
+  // Hidden for less, it goes on; and each time counts from when it was hidden.
+  await page.show(false);
+  await page.tick(1000);
+  await page.show(true);
+  await page.show(false);
+  await page.tick(1000);
+  assert.equal(page.said().state, 'clear');
+});
+
+test('a hidden tab that is listening or sharing is never paused', async (t) => {
+  const page = await open(t, { saved: saved(), answer: () => sky([]) });
+  await page.show(false);
+  for (let min = 0; min < 45; min++) {
+    await page.tick(60);
+    await page.send('hfs:heard', { demo: false });
+  }
+  assert.equal(page.said().state, 'clear');
+  await page.send('hfs:share', { id: 'abc', token: 'def' });
+  await page.tick(45 * 60);
+  assert.equal(page.said().state, 'clear');
+  await page.send('hfs:share', { id: null, token: null });
+  await page.tick(1);
+  assert.equal(page.said().word, 'Paused');
+});
+
+const RUNWAY = { airport: 'KTST', elevM: 0, ends: [{ id: '09', lat: 34.01, lon: -118.02 }, { id: '27', lat: 34.01, lon: -117.98 }] };
+
+test('while the runways are not known every Clear says so, and they are asked for each minute and taken up in place', async (t) => {
+  let runways;
+  const parked = jet(0, { hex: 'bbb222', lat: 34.011, lon: -118.02, alt_baro: 'ground', gs: 8, track: undefined, true_heading: 180 });
+  const { runways: none, ...site } = saved().site;
+  const page = await open(t, { saved: { ...saved(), site }, answer: (url) => (url.includes('geocode') ? Response.json({ ...site, runways }) : sky([parked])) });
+  const lookups = () => page.asked.filter((url) => url.includes('geocode'));
+  assert.deepEqual(page.said(), { state: 'clear', word: 'Clear', count: '', what: 'Takeoffs not predicted', then: '', bar: '', note: 'Takeoffs not predicted', title: 'Clear · Takeoffs not predicted' });
+  assert.equal(page.$('none').textContent, 'None predicted.');
+  assert.deepEqual(lookups(), ['api/geocode?q=34,-118']);
+  await page.tick(179);
+  assert.equal(lookups().length, 3, 'once a minute');
+  page.events.length = 0;
+  runways = [RUNWAY];
+  await page.tick(1);
+  assert.equal(lookups().length, 4);
+  assert.match(page.said().what, /^until a takeoff at KTST$/);
+  assert.deepEqual(page.events.findLast(([name]) => name === 'update')[1].taxiing, [], 'one on the ground may have landed unseen: as on a first poll');
+  assert.ok(page.events.every(([name, d]) => name !== 'status' || d.state), 'and the data on show is not dropped for it');
+  assert.deepEqual(JSON.parse(page.store.get('hfs')).site.runways, [RUNWAY]);
+  await page.tick(120);
+  assert.equal(lookups().length, 4, 'known: not asked for again');
+});
+
+test('a countdown to the next aircraft says takeoffs are not predicted too, and a hold is only a hold', async (t) => {
+  const { runways, ...site } = saved().site;
+  const page = await open(t, { saved: { ...saved(), site }, answer: (url) => (url.includes('geocode') ? Response.json(site) : sky([jet(14)])) });
+  const { count, what, then, bar, note, title } = page.said();
+  assert.match(count, /^1:\d\d$/);
+  assert.deepEqual([what, bar, note, title], ['Takeoffs not predicted', count, 'Takeoffs not predicted', `Clear ${count} · Takeoffs not predicted`]);
+  assert.match(then, /^Next: TST1/);
+});
+
+test('a saved set with no runways is asked about once more if it was saved when that could mean a failure', async (t) => {
+  for (const [v, asks] of [[undefined, 1], [2, 0]]) {
+    await t.test(async (t) => {
+      const page = await open(t, { saved: { ...saved(), v }, answer: (url) => (url.includes('geocode') ? Response.json(saved().site) : sky([])) });
+      await page.tick(61);
+      assert.equal(page.asked.filter((url) => url.includes('geocode')).length, asks);
+      assert.deepEqual([page.said().count, page.said().what], ['8:00+', 'nothing predicted'], 'none near: nothing is left out');
+    });
+  }
+});
