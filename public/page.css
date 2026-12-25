@@ -169,10 +169,10 @@ main { display: flex; flex-direction: column; gap: var(--gap); }
 /* On a phone held upright the banner's height comes from its type and never from its words. It sits
    above the map in a page that scrolls, and a banner that grew and shrank with its sentences moved
    the map under the reader's thumb every few seconds. So the readout always has the same lines, and
-   the words under it always have the same room: two lines in large type and two of detail, each
-   ending in an ellipsis past that. (Wider screens lay the banner out in a row, or fit it to the screen.) */
+   the words under it always have the same room: four lines, of which the line in large type takes one
+   or two and the detail the rest, ending in an ellipsis past that. (Wider screens lay the banner out in a row, or fit it to the screen.) */
 @media (max-width: 45.99rem) {
-  #status:is(.clear, .soon, .hold, [data-stale]) :is(#what, #then) { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; -webkit-line-clamp: 2; line-clamp: 2; }
+  #status:is(.clear, .soon, .hold, [data-stale]) .notes { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; -webkit-line-clamp: 4; line-clamp: 4; }
   /* The word and the countdown share one line, the same size whether or not there is a countdown, so
      a countdown that comes and goes leaves no empty band. */
   @container (min-width: 15rem) {
@@ -180,15 +180,14 @@ main { display: flex; flex-direction: column; gap: var(--gap); }
     .state, #count, #status:is(.clear, [data-stale]) .readout:has(#count:empty) .state { font-size: var(--text-line); }
     .state { align-items: baseline; }
     #count { margin-top: 0; }
-    /* Two lines for the line in large type: one cut "an aircraft may still be audible" before its last word. */
-    #status:is(.clear, .soon, .hold, [data-stale]) .notes { min-height: calc(var(--text-l) * 2.4 + 0.25rem + var(--text-m) * 2.8); }
+    /* Two lines in large type and two of detail, the taller way to fill the four. */
+    #status:is(.clear, .soon, .hold, [data-stale]) .notes { min-height: calc(var(--text-l) * 2.4 + 0.25rem + var(--text-m) * 3); }
   }
   /* Narrower than 15rem (large text) that line would be less than half again as large as the words
-     under it, so the countdown goes under the word, and the line in large type gets two lines,
-     since one holds only a word or two. */
+     under it, so the countdown goes under the word, and the line in large type can need three lines. */
   @container (width < 15rem) {
     #status:is(.clear, .soon, .hold, [data-stale]) .readout { min-height: calc(var(--text-word) * 0.9 + var(--text-count) * 0.96); }
-    #status:is(.clear, .soon, .hold, [data-stale]) .notes { min-height: calc(var(--text-l) * 2.4 + 0.25rem + var(--text-m) * 2.8); }
+    #status:is(.clear, .soon, .hold, [data-stale]) .notes { min-height: calc(var(--text-l) * 3.6 + 0.25rem + var(--text-m) * 1.5); }
   }
 }
 /* Before an address: nothing to shout about yet, and nothing to say under it. */
@@ -390,8 +389,8 @@ footer p { max-width: 72ch; }
   #status { container-type: size; flex-flow: column nowrap; align-items: stretch; justify-content: flex-start; gap: 0.5rem; overflow: hidden; }
   .notes { flex: none; }
   #status:not(.clear, .soon, .hold, [data-stale]) { justify-content: center; } /* before an address: a box waiting, like the map beside it */
-  /* The readout is sized to leave the detail three lines (theme.css). A sentence longer than that ends in an ellipsis. */
-  #then { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
+  /* The readout is sized to leave the words this many lines in all (theme.css). Longer ones end in an ellipsis. */
+  #status:is(.clear, .soon, .hold, [data-stale]) .notes { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--lines); line-clamp: var(--lines); overflow: hidden; }
   #map, .traffic { height: auto; }
   .traffic { border-bottom: 1px solid var(--line); } /* the list ends at this edge, and scrolls under it when it is long */
   /* The timeline's chart may be this short, and what follows it starts below the screen's edge. While
@@ -404,7 +403,9 @@ footer p { max-width: 72ch; }
 @media (min-width: 46rem) and (min-height: 52rem) and (orientation: portrait) {
   main {
     --tallest: 90rem; /* past this a monitor stood on end shows more of the page instead */
-    --r1: min(var(--desk) * 0.23, 12.5vw + 6.9rem); /* no taller than its one line and the words under it need */
+    --lines: 3;
+    /* No taller than its one line and the words under it need, and never too short for them (large text). */
+    --r1: min(max(var(--desk) * 0.23, 10.75rem), 12.5vw + 6.9rem);
     --r2: calc(var(--desk) * 0.32);
     --r3: calc(var(--desk) - var(--r1) - var(--cap) - var(--r2) - 3 * var(--gap));
     grid-template-rows: var(--r1) var(--cap) var(--r2) auto auto;
@@ -423,6 +424,7 @@ footer p { max-width: 72ch; }
 @media (min-width: 60rem) and (min-height: 40rem) and (orientation: landscape) {
   main {
     --tallest: 66rem; /* past this a large monitor shows more of the page instead */
+    --lines: 4;
     --r1: min((var(--desk) - var(--gap)) * 0.46, 26rem);
     --r2: calc(var(--desk) - var(--gap) - var(--r1));
     grid-template-columns: minmax(0, 6fr) minmax(0, 5fr);
@@ -433,6 +435,7 @@ footer p { max-width: 72ch; }
   .readout { flex-direction: column; align-items: stretch; gap: 0; line-height: 0.9; }
   .state { align-items: center; font-size: var(--text-word); }
   #count { font-size: var(--text-count); margin-top: 0.06em; }
+  @container (height < 12.4rem) { .notes { --lines: 3; } } /* large text: the readout is at its smallest here */
   #listen { --fold: var(--r2); }
   /* The caption is one column wide here, so the screen reminder gets a line of its own above the feed's. */
   main:has(#awake[data-warn]) { --cap: calc(var(--line-s) * 2); }
