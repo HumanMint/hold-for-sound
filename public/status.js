@@ -59,15 +59,17 @@ export const CONFIRM_MS = STALE_MS;
 // its end agrees. `was` is what this returned last time, or null, and `dataAt` is the moment the newest
 // flight data describes: a poll that ran on an answer from before the end agrees to nothing. While it
 // is holding on, the result has `checking: true`, and `until` is the latest the wait can end. A hold that
-// comes back during the 10 s and then ends on time still waits them out: `settle` is when they are over.
+// comes back during the check and then ends still has to wait it out: `settle` is when its 10 s are over, and
+// `need` the moment the flight data has to have reached.
 export function steady(s, now, was, dataAt = now) {
   if (!s.state || was?.state !== 'hold') return s; // no data, or nothing to hold on to
-  const settle = was.checking && was.early ? was.lostAt + SETTLE_MS : (was.settle ?? 0);
-  if (s.state === 'hold') return settle > now ? { ...s, settle } : s;
+  let { settle = 0, need = 0 } = was;
+  if (s.state === 'hold') return settle > now || need > dataAt ? { ...s, settle, need } : s;
   const lostAt = was.checking ? was.lostAt : now;
   const due = was.checking ? was.due : was.until; // when the hold was predicted to end
   const early = due - lostAt >= 3000;
-  const waited = now - lostAt;
-  if (waited >= CONFIRM_MS || (dataAt >= (early ? lostAt : due) && now >= settle && (!early || waited >= SETTLE_MS))) return s;
-  return { state: 'hold', checking: true, early, lostAt, due, settle, until: lostAt + (early && dataAt >= lostAt ? SETTLE_MS : CONFIRM_MS), current: was.current, next: s.next };
+  if (early) settle = Math.max(settle, lostAt + SETTLE_MS);
+  need = Math.max(need, early ? lostAt : due);
+  if (now - lostAt >= CONFIRM_MS || (dataAt >= need && now >= settle)) return s;
+  return { state: 'hold', checking: true, early, lostAt, due, settle, need, until: early && dataAt >= need ? settle : lostAt + CONFIRM_MS, current: was.current, next: s.next };
 }
