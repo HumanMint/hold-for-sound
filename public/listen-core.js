@@ -73,7 +73,9 @@ export function createCore({ load, save, send, clock = Date.now, changed = () =>
   let cut = false; // flight data that was there has gone old, and not yet come back
   let gaps = []; // [[from, to], ...]: the stretches in which flight data was old. The last `to` is Infinity until it is fresh again
   const quiet = new Map(); // what was heard and how long it stayed quiet in each helicopter window
-  const clearQuiet = () => { quiet.clear(); send('hfs:audibility', { at: clock(), hexes: [] }); };
+  let hushed = false; // the page was last told of a window in which nothing is heard
+  const tell = (at, hexes) => { hushed = hexes.length > 0; send('hfs:audibility', { at, hexes }); };
+  const clearQuiet = () => { quiet.clear(); tell(clock(), []); };
   const heard = []; // { at, rise } once a second: how far the sound was above the background
   const tones = new Map(); // hex -> { hz: [...], fundamental, confidence }: aircraft matched by pitch
   let seenAt = null; // `at` of the last engine status dealt with
@@ -224,7 +226,7 @@ export function createCore({ load, save, send, clock = Date.now, changed = () =>
         ear?.update(feed);
         if (quiet.size) {
           const hexes = unheard(quiet, feed.windows, clock());
-          send('hfs:audibility', { at: seenAt, hexes });
+          tell(seenAt, hexes);
         }
       }
       sync();
@@ -254,13 +256,16 @@ export function createCore({ load, save, send, clock = Date.now, changed = () =>
       const columns = ear.push(pcm, endMs, source === 'demo' ? false : clipped);
       const s = ear.status();
       // At once, since clips can keep the engine from its next reading for as long as the sound lasts.
-      if (s.loud) unheard(quiet, feed?.windows ?? [], clock(), { status: s, demo: source === 'demo', stale: old });
+      if (s.loud) {
+        const hexes = unheard(quiet, feed?.windows ?? [], clock(), { status: s, demo: source === 'demo', stale: old });
+        if (hushed) tell(clock(), hexes);
+      }
       if (clipping !== !!s.clipping) {
         clipping = !!s.clipping;
         if (clipping) {
           const at = clock();
           const hexes = unheard(quiet, feed?.windows ?? [], at, { status: s, stale: old });
-          send('hfs:audibility', { at, hexes });
+          tell(at, hexes);
         }
         changed();
       }
@@ -269,7 +274,7 @@ export function createCore({ load, save, send, clock = Date.now, changed = () =>
       since.push(...columns);
       if (s.at == null || s.at === seenAt) return columns;
       seenAt = s.at;
-      send('hfs:audibility', { at: s.at, hexes: unheard(quiet, feed?.windows ?? [], clock(), { status: s, demo: source === 'demo', stale: old }) });
+      tell(s.at, unheard(quiet, feed?.windows ?? [], clock(), { status: s, demo: source === 'demo', stale: old }));
       // The engine's level is smoothed over 6 s, so it describes the moment 3 s before.
       if (s.ready && !s.clipping) heard.push({ at: s.at - 3000, rise: s.rise });
       while (heard[0]?.at < s.at - 240_000) heard.shift();
