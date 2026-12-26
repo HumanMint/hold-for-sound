@@ -325,6 +325,9 @@ async function findRunways() {
   if (Date.now() - lastData <= staleAfter(every)) work();
 }
 
+// An answer only gets older, even when the clock is set back a little after a sleep.
+const aged = () => (held.age = Math.max(held.age ?? 0, ageOf(held, stamp())));
+
 // Works out what will be heard from the newest answer, with the set and the settings as they are now,
 // and shows it. Only this does: for poll(), and for rework() when a setting has changed, which cannot
 // wait for the next answer, since there may be none (the provider paused or failing). The answer keeps
@@ -336,7 +339,7 @@ function work() {
   // The snapshot is `age` seconds old by now (the feed's own delay, its time on the way here, and the
   // server shares one answer for up to 4 s, 10 s in public, a minute in public while the sky is quiet),
   // so every position is that much older than it says.
-  const age = ageOf(held, stamp());
+  const age = aged();
   const data = { ...held.answer };
   weather = freshWeather(data.weather, now);
   every = data.every ?? 0;
@@ -616,8 +619,7 @@ function render() {
   if (!site) return;
   if (lastData && setBack(ticked, stamp())) forget(); // never revive an old Clear between ticks
   // A correction too small for that must not make the data look newer either.
-  const read = stamp();
-  if (held) lastData = Math.min(lastData, read.at - ageOf(held, read) * 1000);
+  if (held) lastData = Math.min(lastData, Date.now() - aged() * 1000);
   if (weather && !freshWeather(weather, Date.now())) clearWeather();
   // What it last knew must not greet whoever comes back, nor an error it is past waiting for.
   if (paused() !== resting) {

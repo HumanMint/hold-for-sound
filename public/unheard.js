@@ -1,4 +1,5 @@
-// Quiet microphone evidence for this window only. A sound too loud for the input is a sound heard.
+// Quiet microphone evidence for this window only. Clipping that lasts, or cuts into a noise, is
+// a sound heard; a clap only starts the quiet again.
 // shortcut: 20 s of continuous listening and a 3 dB rise are uncalibrated; check more aircraft and inputs.
 export const UNHEARD_MS = 20_000;
 export const MIC_FRESH_MS = 2000;
@@ -6,12 +7,13 @@ export const MIC_FRESH_MS = 2000;
 // A flight update alone moves the ends, but adds no listening time.
 export function unheard(known, windows, now, sample) {
   const before = new Map(known);
-  // Nor does a window missing from one update, such as while the warning level is moved, end what was heard in it.
-  if (sample !== undefined) known.clear();
-  if (sample?.demo || sample?.stale) return [];
+  // Nor does a window that goes for a while, such as when the warning level is moved, end what was heard in it.
+  const bad = sample?.demo || sample?.stale;
+  for (const [hex, k] of before) if (bad || (sample !== undefined && !(k.heard && k.end > now))) known.delete(hex);
+  if (bad) return [];
   const s = sample?.status;
   const fresh = s?.signal && s.at != null && now >= s.at && now - s.at <= MIC_FRESH_MS;
-  const sound = fresh && (s.rise >= 3 || s.noise || s.heard?.length);
+  const sound = s?.loud || (fresh && (s.rise >= 3 || s.noise || s.heard?.length));
   const clean = fresh && s.ready && Number.isFinite(s.rise);
   const out = [];
   for (const w of windows) {
@@ -20,8 +22,7 @@ export function unheard(known, windows, now, sample) {
     const k = last && w.start < last.end ? last : {};
     k.end = w.end;
     known.set(w.hex, k);
-    // The clip itself, not the seconds its warning stays up.
-    if (w.start <= now && (sound || s?.clipAt >= w.start)) k.heard = true;
+    if (w.start <= now && sound) k.heard = true;
     if (k.heard) continue;
     if (w.start > now || w.lost || w.unsure || (sample !== undefined && !clean)) k.from = null;
     else if (clean) {
