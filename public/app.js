@@ -601,7 +601,7 @@ function render() {
   const rolling = taxi ? [] : takeoffs();
   // The airport comes last and the time early, so that a narrow screen cuts the name, not the meaning.
   const from = [...new Set(rolling.map((r) => r.airport))].slice(0, 2); // the soonest heard
-  const fast = rolling.length ? `Heard ${mmss(rolling[0].leadS * 1000)} into a takeoff. ` : '';
+  const fast = rolling.length ? `Audible ${mmss(rolling[0].leadS * 1000)} into a takeoff. ` : '';
   // A quiet sky is asked about once a minute (cadence.js): a takeoff, or anything else new, can show
   // that much later, so a clear spell says so.
   const checked = every > 10 ? ` Checked every ${mmss(every * 1000)}.` : '';

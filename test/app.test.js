@@ -220,6 +220,7 @@ test('while the runways are not known every Clear says so, and they are asked fo
   await page.tick(1);
   assert.equal(lookups().length, 4);
   assert.match(page.said().what, /^until a takeoff at KTST$/);
+  assert.match(page.said().then, /^Audible \d+:\d\d into a takeoff\.$/);
   assert.deepEqual(page.events.findLast(([name]) => name === 'update')[1].taxiing, [], 'one on the ground may have landed unseen: as on a first poll');
   assert.ok(page.events.every(([name, d]) => name !== 'status' || d.state), 'and the data on show is not dropped for it');
   assert.deepEqual(JSON.parse(page.store.get('hfs')).site.runways, [RUNWAY]);
