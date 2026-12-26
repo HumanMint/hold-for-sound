@@ -306,6 +306,15 @@ test('timeline labels stay whole and clear of other words and visible peaks', ()
   assert.equal(phone.take(10, 220, 40), null, 'no partial row over the rail');
 });
 
+test('the selected aircraft gets a timeline name ahead of names already on every row', () => {
+  const names = ['a', 'b', 'c'].map((hex) => ({ hex, x: 80, w: 65 }));
+  const before = place(names, 2);
+  const chosen = { ...names[2], chosen: true };
+  const next = place([chosen, ...names.slice(0, 2)], 2, before);
+  assert.equal(next.size, 2);
+  assert.ok(next.has('c'));
+});
+
 test('names keep to their rows as the timeline slides, and never touch', () => {
   const items = [{ hex: 'a', x: 100, w: 60 }, { hex: 'b', x: 130, w: 60 }, { hex: 'c', x: 150, w: 60 }, { hex: 'd', x: 400, w: 60 }];
   const rows = place(items, 2);
