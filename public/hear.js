@@ -385,6 +385,39 @@ function fundamental(tones) {
   return series.filter((f) => f.sum >= 0.9 * most).reduce((a, b) => (b.hz > a.hz ? b : a), { hz: null }).hz;
 }
 
+// Whether there is something to hear, by the level alone: tick()'s noise detector, with a background of
+// its own, on sound that clipping has not been cut out of. Only evidence that there was a sound, never of
+// what it was or how loud. A clap is too short to lift the level, and a longer noise goes on through one.
+function createMeter() {
+  const recent = new Float32Array(SMOOTH);
+  const memory = new Float32Array(MEMORY);
+  let frames, ticks, up, down, sunk, noise, loud;
+  function forget() {
+    frames = ticks = up = down = sunk = 0;
+    noise = loud = false;
+  }
+  forget();
+  return {
+    forget,
+    get loud() { return loud; },
+    push(power) {
+      recent[frames % SMOOTH] = power;
+      if (++frames % TICK) return;
+      const now = quantile(recent, Math.min(frames, SMOOTH), QUIETEST);
+      if (now < SILENT) return forget();
+      memory[ticks % MEMORY] = now;
+      const usual = quantile(memory, Math.min(ticks + 1, MEMORY), 0.2);
+      const rise = ++ticks >= WARMUP ? dB(now + 1e-15) - dB(usual + 1e-15) : NaN;
+      sunk = rise <= -DROP ? sunk + 1 : 0;
+      if (sunk >= 3) return forget();
+      if (rise >= DETECT) (up++, (down = 0));
+      else if (!(rise > DETECT - 1)) (down++, (up = 0));
+      loud = noise || up >= 2 || round(rise) >= DETECT; // the reading a noise ends on is still in `heard`
+      noise = noise ? down < 3 : up >= 2;
+    },
+  };
+}
+
 export function createEar({ sampleRate }) {
   const size = Math.round(sampleRate * WINDOW_S);
   const hop = Math.round(sampleRate * HOP_S);
@@ -424,17 +457,9 @@ export function createEar({ sampleRate }) {
   const full = clipDetector(sampleRate);
   let clipStart = -Infinity;
   let lastClip = -Infinity;
-  // The level with the clipped sound left in, and the same noise detector on it: only evidence that there
-  // was something to hear, never of what or how loud. A clap is too short to lift it, and it goes on
-  // through the clips in a longer noise.
-  const whole = new Float32Array(size);
-  const levels = new Float32Array(SMOOTH);
+  const whole = new Float32Array(size); // the same windows with the clipped sound left in, for `meter`
   let filled = 0;
-  let counted = 0;
-  let over = 0; // readings in a row at DETECT or more, and those a decibel or more under it
-  let under = 0;
-  let noisy = false;
-  let loud = false;
+  const meter = createMeter();
 
   // What is being heard. forget() clears all of this.
   let frames, ticks, cols, still, rises, event, up, down, sunk, state;
@@ -469,8 +494,8 @@ export function createEar({ sampleRate }) {
   // The microphone stopped, or was moved: nothing from before counts, the clipped sound included.
   function reset() {
     clipStart = lastClip = -Infinity;
-    filled = counted = over = under = 0;
-    noisy = loud = false;
+    filled = 0;
+    meter.forget();
     forget();
   }
 
@@ -1054,7 +1079,7 @@ export function createEar({ sampleRate }) {
     forget: reset,
     status: () => {
       const s = last < lastClip + LAG ? { ...state, clipping: true } : state;
-      return loud ? { ...s, loud } : s;
+      return meter.loud ? { ...s, loud: true } : s;
     },
     observations: () => done.splice(0),
 
@@ -1072,17 +1097,7 @@ export function createEar({ sampleRate }) {
       }
       const before = lastClip;
       if (clipped) lastClip = endMs;
-      filled = windows(pcm, endMs, whole, filled, () => {
-        levels[counted++ % SMOOTH] = measure(whole);
-        if (counted % TICK) return;
-        const known = ticks >= WARMUP || most < Infinity;
-        const rise = known ? dB(quantile(levels, Math.min(counted, SMOOTH), QUIETEST)) - dB(base ?? most) : NaN;
-        if (rise >= DETECT) (over++, (under = 0));
-        else if (!(rise > DETECT - 1)) (under++, (over = 0));
-        // The reading a noise ends on still counts, as it does in `heard`.
-        loud = noisy || over >= 2 || round(rise) >= DETECT;
-        noisy = noisy ? under < 3 : over >= 2;
-      });
+      if (!off) filled = windows(pcm, endMs, whole, filled, () => meter.push(measure(whole)));
       if (clipped) {
         // Start a fresh window so no tone or swell bridges the missing sound.
         // shortcut: after a full level window without three clean seconds, the gain may have changed.

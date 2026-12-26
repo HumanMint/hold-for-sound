@@ -158,6 +158,30 @@ test('a clipped noise that fades is heard until it is nearly gone, as any noise 
   assert.equal(!!ear.status().loud, false, 'over');
 });
 
+test('a clip hides no noise while the background is learned, after a lull, or in a fade', () => {
+  // The room's level as [until, dB], and when the input clips, in seconds.
+  const cases = [
+    ['while learning', [[14, 40], [20.3, 60], [40, 40]], 19.5, [20, 24]],
+    ['after a lull', [[35, 45], [42, 40], [60, 45]], 42.3, [48, 52]],
+    ['late in a fade', [[35, 40], [50, 60], [65, 42.6], [80, 40]], 53.4, [54, 62]],
+  ];
+  for (const [name, room, clip, [from, to]] of cases) {
+    const ear = createEar({ sampleRate: RATE });
+    const voices = new Map();
+    let heard = 0;
+    for (let b = 0; b < room.at(-1)[0] * 10; b++) {
+      const level = room.find(([until]) => b / 10 < until)[1];
+      if (!voices.has(level)) voices.set(level, createSynth({ sampleRate: RATE, background: level }));
+      const at = START + b * 100;
+      const pcm = voices.get(level).render([], START, at, 0.1);
+      if (b === clip * 10) pcm.fill(1, 0, 2);
+      ear.push(pcm, at + 100);
+      if (b / 10 >= from && b / 10 < to && ear.status().loud) heard++;
+    }
+    assert.equal(heard > 0, true, name);
+  }
+});
+
 test('muting, or learning the background again, forgets clipped sound too', () => {
   for (const [how, back] of [[(ear) => ear.mute(true), (ear) => ear.mute(false)], [(ear) => ear.forget(), () => {}]]) {
     const ear = createEar({ sampleRate: RATE });
