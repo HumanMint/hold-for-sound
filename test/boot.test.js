@@ -7,6 +7,11 @@ test('a page that did not start, or had a script error, fetches its own files ag
   const fetched = [];
   const dataset = {};
   Object.assign(globalThis, {
+    ResizeObserver: class {
+      constructor(changed) { on.resize = changed; }
+      observe(target) { assert.equal(target, words.status); }
+    },
+    requestAnimationFrame: (run) => run(),
     addEventListener: (name, run) => (on[name] = run),
     document: { documentElement: { dataset }, getElementById: (id) => words[id] },
     fetch: async (url, { cache }) => { fetched.push([url, cache]); throw new Error('offline'); },
@@ -16,6 +21,12 @@ test('a page that did not start, or had a script error, fetches its own files ag
   globalThis.setTimeout = (run) => run(); // the 6 s
   try {
     await import('../public/boot.js');
+    const sizes = {};
+    words.status.style = { setProperty: (key, value) => (sizes[key] = value) };
+    for (const width of [320, 242.5, 125]) {
+      on.resize([{ target: words.status, contentRect: { width } }]);
+      assert.equal(sizes['--banner-unit'], `${width / 100}px`, 'type follows the space inside the banner at each zoom');
+    }
     dataset.started = '';
     on.error({ target: { tagName: 'IMG', src: 'https://tiles.example/1/2/3.png' } });
     on.load();
