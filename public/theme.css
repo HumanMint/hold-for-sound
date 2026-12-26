@@ -45,6 +45,10 @@
   --text-m: 1rem; /* body */
   --text-l: 1.375rem; /* times and other values in rows */
   --text-xl: 1.9375rem; /* the slim status bar */
+  --gap: 1rem; /* between the parts of the page */
+  --radius: 4px; /* panels and controls: an instrument window, not a card */
+}
+#status {
   /* The status, sized to the banner's own box so "Heads up" and "8:00+" always fit: cqi and cqh are
      hundredths of that box's width and height. Stacked (a phone, or the tablet's status column), the
      countdown sits under the word at about twice its size. In a row they share a line and a size.
@@ -53,14 +57,12 @@
      under a sixth of the screen's height, so a short, wide window is not all banner. */
   /* The floors are for large text, and leave the words their lines. The box's width wins over them:
      4rem can be wider than a narrow phone has room for. */
-  --text-count: min(clamp(4rem, min(39cqi, 72cqh - 5rem), 12rem), 39cqi);
+  --banner-unit: 1cqi; /* boot.js measures this even at page zoom */
+  --text-count: min(clamp(4rem, min(var(--banner-unit) * 39, 72cqh - 5rem), 12rem), var(--banner-unit) * 39);
   --text-word: calc(var(--text-count) * 0.47);
-  --text-row: clamp(3.5rem, min(12.5cqi, 100cqh - 5.5rem, 17svh), 9rem);
+  --text-row: clamp(3.5rem, min(var(--banner-unit) * 12.5, 100cqh - 5.5rem, 17svh), 9rem);
   /* A phone's row: "Heads up 0:00", the widest it has to hold, is 6.8 em with its mark and gap. */
-  --text-line: 14.5cqi;
-
-  --gap: 1rem; /* between the parts of the page */
-  --radius: 4px; /* panels and controls: an instrument window, not a card */
+  --text-line: calc(var(--banner-unit) * 14.5);
 }
 @media (prefers-color-scheme: dark) {
   :root {

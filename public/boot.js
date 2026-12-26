@@ -11,6 +11,13 @@ addEventListener('load', () => setTimeout(() => {
   // so a reload would run it again: fetch every file again, past the browser's copy, for that reload.
   if (error || !started) for (const { name } of performance.getEntriesByType('resource')) if (name.includes('/r/')) fetch(name, { cache: 'reload' }).catch(() => {});
   if (started) return;
+  document.getElementById('status').dataset.stale = '';
   document.getElementById('word').textContent = "Didn't load";
   document.getElementById('then').textContent = `Reload the page.${error ? ` ${error}` : ''}`;
 }, 6000));
+
+// Some browsers scale container units twice at page zoom. Size even the failure message from the
+// banner's width in CSS pixels, before zoom. Write on the next frame as the type can change its height.
+new ResizeObserver(([{ target, contentRect }]) => {
+  requestAnimationFrame(() => target.style.setProperty('--banner-unit', `${contentRect.width / 100}px`));
+}).observe(document.getElementById('status'));

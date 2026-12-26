@@ -246,6 +246,31 @@ test('labels avoid each other, the edges and reserved boxes', () => {
   assert.ok(!hemmed.some((b) => overlap(b, cornered)));
 });
 
+test('aircraft under the zoom buttons keep separate labels that can be tapped', () => {
+  const cover = { x: 272, y: 8, w: 46, h: 90 };
+  const labels = ['a', 'b', 'c'].map((hex) => ({ hex, x: 295, y: 53, w: 118, h: 24, cover }));
+  const boxes = place(labels, 326, 270, [cover], 20);
+  const marks = labels.map((l) => ({ ...l, box: boxes.get(l.hex) }));
+  for (const { hex, box } of marks) {
+    assert.ok(box && box.x >= 2 && box.y >= 2 && box.x + box.w <= 324 && box.y + box.h <= 268);
+    assert.ok(box.x + box.w <= cover.x || box.y >= cover.y + cover.h);
+    assert.equal(hit(marks, box.x + box.w / 2, box.y + box.h / 2), hex);
+  }
+  const narrow = place([{ ...labels[0], w: 330, narrow: 60, must: true }], 326, 270, [cover], 20).get('a');
+  assert.ok(narrow.short && !narrow.forced);
+  const off = place([{ ...labels[0], x: 344, order: [1] }], 326, 270, [cover], 20).get('a');
+  assert.ok(off.x + off.w <= cover.x || off.y >= cover.y + cover.h, 'an arrow pinned under the buttons');
+});
+
+test('a map name has to fit whole, even where it used to fit before a resize', () => {
+  const view = { w: 200, h: 150 };
+  const name = { x: 80, y: 75, w: 40, h: 15 };
+  const cut = [{ x: -3 }, { x: 175 }, { y: 138 }, { y: -2 }].map((p) => ({ ...name, ...p }));
+  assert.equal(clearSpot(cut, [], 1, view), -1);
+  assert.equal(clearSpot([...cut, name], [], 1, view), 4);
+  assert.equal(clearSpot([...cut, name], [name], 4, view), -1);
+});
+
 test('a name moves out of the way of an aircraft, and stays where it went', () => {
   const box = (x) => ({ x, y: 0, w: 30, h: 15 });
   const at = [box(0), box(100), box(200)];
