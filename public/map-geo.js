@@ -178,10 +178,13 @@ export function edge(p, w, h, inset) {
 // Whether two boxes ({ x, y, w, h }) share any area.
 export const overlaps = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 
+const inside = (b, w, h) => b.x >= 2 && b.y >= 2 && b.x + b.w <= w - 2 && b.y + b.h <= h - 2;
+
 // Which of a word's possible `boxes`, best first, is clear of the `busy` ones: the one it was at before
 // (`was`) for as long as that stays clear, so that it moves once out of an aircraft's way and not back
 // and forth. -1 when none is.
-export const clearSpot = (boxes, busy, was) => [was, ...boxes.keys()].find((i) => boxes[i] && !busy.some((b) => overlaps(b, boxes[i]))) ?? -1;
+export const clearSpot = (boxes, busy, was, view) =>
+  [was, ...boxes.keys()].find((i) => boxes[i] && (!view || inside(boxes[i], view.w, view.h)) && !busy.some((b) => overlaps(b, boxes[i]))) ?? -1;
 
 // Picks the aircraft under a click or tap: a label's box first, otherwise the nearest mark within
 // `reach` pixels (22 gives a 44 px touch target). `marks` are { hex, x, y, box?, loud? }; a `loud` one
@@ -200,6 +203,27 @@ export function hit(marks, x, y, reach = 22) {
   return best;
 }
 
+// Behind the zoom buttons even the mark is lost. Look for space beside or below them, then along
+// the edges of other labels. Leave a short line back to the aircraft.
+function uncover(l, width, across, down, used, fits) {
+  const xs = [across];
+  const ys = [down];
+  for (const b of used) {
+    const gap = b === l.cover ? 8 : 2;
+    xs.push(b.x - width - gap, b.x + b.w + gap);
+    ys.push(b.y - l.h - gap, b.y + b.h + gap);
+  }
+  let best;
+  let distance = Infinity;
+  for (const x of xs) for (const y of ys) {
+    const d = Math.hypot(Math.max(x - l.x, l.x - x - width, 0), Math.max(y - l.y, l.y - y - l.h, 0));
+    if (d >= distance) continue;
+    const box = { x, y, w: width, h: l.h, short: width !== l.w };
+    if (fits(box)) [best, distance] = [box, d];
+  }
+  return best;
+}
+
 // Gives each label a box beside its mark, on the first of its sides (0 right, 1 left, 2 above, 3 below,
 // then the four corners) that stays inside the w x h box and clear of `taken` boxes and earlier labels.
 // A label slides along the mark to stay in the box, so a mark at the edge keeps its label. `labels` are
@@ -211,7 +235,7 @@ export function hit(marks, x, y, reach = 22) {
 export function place(labels, w, h, taken = [], gap = 12) {
   const placed = new Map();
   const used = [...taken];
-  const fits = (b) => b.x >= 2 && b.y >= 2 && b.x + b.w <= w - 2 && b.y + b.h <= h - 2 && !used.some((u) => overlaps(u, b));
+  const fits = (b) => inside(b, w, h) && !used.some((u) => overlaps(u, b));
   for (const l of labels) {
     let box;
     for (const width of l.narrow ? [l.w, l.narrow] : [l.w]) {
@@ -231,7 +255,7 @@ export function place(labels, w, h, taken = [], gap = 12) {
       const order = [...(l.order ?? []).map((side) => sides[side]), ...sides];
       // Nothing is clear for a label that must show: keep its first choice on screen and let it overlap.
       box ??= l.must ? { ...order[0], x: Math.max(2, Math.min(w - 2 - width, order[0].x)), y: Math.max(2, Math.min(h - 2 - l.h, order[0].y)), forced: true } : undefined;
-      const clear = order.find(fits);
+      const clear = order.find(fits) ?? (l.cover && uncover(l, width, across, down, used, fits));
       if (clear) {
         box = clear;
         break;

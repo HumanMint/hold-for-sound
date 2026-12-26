@@ -3,7 +3,7 @@
 import { windReadout } from './map-wind.js';
 import { CLASS_NAME, located, local } from './predict.js';
 import { STALE_MS, SOON_MS } from './status.js'; // when the page stops trusting its data, and when "clear" becomes "heads up"
-import { metresPerPixel, zoomFor, tiles, toScreen, sample, edge, clearSpot, hit, place, labelSides, ringStep, compass, CUT_M, easeOut, morph, heardOn, heardNow, clocks, moving, trustLeftS, wording } from './map-geo.js';
+import { metresPerPixel, zoomFor, tiles, toScreen, sample, edge, clearSpot, overlaps, hit, place, labelSides, ringStep, compass, CUT_M, easeOut, morph, heardOn, heardNow, clocks, moving, trustLeftS, wording } from './map-geo.js';
 
 // Free, keyless basemap, fetched by the browser. OpenStreetMap's tile policy asks for a visible credit,
 // the browser's own caching and Referer, and only the tiles being looked at. This map never pans, so
@@ -446,24 +446,33 @@ function draw() {
   const inFrame = (el) => {
     const a = el.getBoundingClientRect();
     const b = frame.getBoundingClientRect();
-    return { x: a.x - b.x, y: a.y - b.y, w: a.width, h: a.height };
+    return { x: (a.x - b.x) * w / b.width, y: (a.y - b.y) * h / b.height, w: a.width * w / b.width, h: a.height * h / b.height };
   };
   // Labels keep clear of the controls and words laid over the map, of the set, and of each other's aircraft.
-  const taken = ['.map-wind', '.map-zoom', '.map-notice', '.map-caption', '.map-credit'].map((selector) => inFrame($(selector)));
-  for (const l of labels) if (!l.e.off) taken.push(around(l.e, 15));
+  const zoom = inFrame($('.map-zoom'));
+  const taken = ['.map-wind', '.map-notice', '.map-caption', '.map-credit'].map((selector) => inFrame($(selector)));
+  taken.push(zoom);
+  for (const l of labels) {
+    if (overlaps(zoom, around(l.e, 2))) l.cover = zoom;
+    if (!l.e.off) taken.push(around(l.e, 15));
+  }
   taken.push(around(centre, 13));
   // The set's name goes on whichever side of its ring has no aircraft: under it first. The labels then keep clear of it.
   const named = face(700, 0.87);
   const by = 13 + theme.em * 0.75;
   const places = [{ x: centre.x, y: centre.y + by, align: 'center' }, { x: centre.x, y: centre.y - by, align: 'center' }, { x: centre.x + 18, y: centre.y, align: 'left' }, { x: centre.x - 18, y: centre.y, align: 'right' }];
   const setBoxes = places.map((s) => boxOf(named, 'Set', s));
-  const side = clearSpot(setBoxes, [...taken.slice(0, -1), ...flying], placed.get('Set'));
+  const side = clearSpot(setBoxes, [...taken.slice(0, -1), ...flying], placed.get('Set'), view);
   if (side >= 0) {
     placed.set('Set', side);
     taken.push(setBoxes[side]);
     text('Set', places[side].x, places[side].y, theme.ink, named, places[side].align);
   }
   const boxes = place(labels, w, h, taken, gap);
+  for (const l of labels) {
+    const box = boxes.get(l.hex);
+    if (l.cover && box) line([l.e, { x: box.x + box.w / 2, y: box.y + box.h / 2 }], 2, theme['ink-2']);
+  }
 
   labels.reverse(); // the soonest, and the selected one, are drawn last and so on top
   for (const { c, p, m, s, e, hex } of labels) {
@@ -515,7 +524,7 @@ function draw() {
   const busy = [...taken, ...boxes.values(), ...flying];
   for (const note of notes) {
     const boxesOf = note.spots.map((s) => boxOf(small, note.string, s));
-    const i = clearSpot(boxesOf, busy, placed.get(note.key));
+    const i = clearSpot(boxesOf, busy, placed.get(note.key), view);
     if (i < 0) continue;
     if (note.key) placed.set(note.key, i);
     busy.push(boxesOf[i]);
