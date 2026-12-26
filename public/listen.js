@@ -68,8 +68,8 @@ const cols = { at: new Float64Array(COLS), shade: new Uint8Array(COLS * BINS), n
 let behind = false; // columns arrived while the page was hidden, and are not on the tape yet
 
 // A stretch of audio from either source, with the wall-clock time of its last sample.
-function hear(pcm, end) {
-  for (const col of core.hear(pcm, end)) {
+function hear(pcm, end, clipped) {
+  for (const col of core.hear(pcm, end, clipped)) {
     const i = cols.n++ % COLS;
     cols.at[i] = col.at;
     const q = cols.shade.subarray(i * BINS, (i + 1) * BINS);
@@ -136,7 +136,7 @@ async function listen(device) {
     begin('mic', context.sampleRate / every);
     // One channel in whatever the input has, and no output: nothing reaches the speakers.
     const tap = new AudioWorkletNode(context, 'hfs-tap', { numberOfOutputs: 0, channelCount: 1, channelCountMode: 'explicit', processorOptions: { every } });
-    tap.port.onmessage = ({ data }) => mine === run && hear(data.pcm, clock.stamp((data.frame / context.sampleRate) * 1000, Date.now()));
+    tap.port.onmessage = ({ data }) => mine === run && hear(data.pcm, clock.stamp((data.frame / context.sampleRate) * 1000, Date.now()), data.clipped);
     context.createMediaStreamSource(mic).connect(tap);
     const [track] = mic.getAudioTracks();
     track.onended = () => mine === run && fail('unplugged');

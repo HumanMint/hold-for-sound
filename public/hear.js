@@ -5,7 +5,7 @@
 //
 //   const ear = createEar({ sampleRate })      any rate from 16000 to 48000
 //
-//   ear.push(pcm, endMs) → [column, ...]       Feed mono audio: a Float32Array of any length and the
+//   ear.push(pcm, endMs, clipped) → [column, ...]  Feed mono audio: a Float32Array of any length and the
 //       wall-clock time of its last sample. Returns the spectrogram columns it completed, 8 a second:
 //       { at, db, above }. `at` is the middle of the quarter second the column describes. `db` and
 //       `above` are Float32Arrays with one value per frequency bin: `db` is the level (dB below a
@@ -15,6 +15,7 @@
 //       more than a second between blocks means the microphone stopped, and the engine starts learning
 //       the background again. It does the same after 3 s at 10 dB or more under the background it knew
 //       (turned down, covered, or the room went quiet), and for as long as it is given silence.
+//       Pass clipped when samples were checked before averaging. Otherwise the raw samples are checked here.
 //   FREQS, BINS, FMIN, FMAX                    Centre frequency in Hz of each of the 304 bins. They are
 //       log spaced, 48 to the octave, from 50 Hz to about 4 kHz: FREQS[b] = FMIN * 2 ** (b / 48).
 //   ear.quiet                                  Float32Array(BINS): the usual level of each bin, in dB,
@@ -163,6 +164,7 @@
 // learn the background only while nothing is predicted if that matters.
 
 import { fit as fitFlyby, kind, after } from './doppler.js';
+import { clipDetector } from './clipping.js';
 
 export const FMIN = 50;
 export const BINS = 304;
@@ -415,6 +417,8 @@ export function createEar({ sampleRate }) {
   const buf = new Float32Array(size);
   let fill = 0;
   let last = null; // time of the last sample pushed
+  const full = clipDetector(sampleRate);
+  let clippedUntil = -Infinity;
 
   // What is being heard. forget() clears all of this.
   let frames, ticks, cols, still, rises, event, up, down, sunk, state;
@@ -989,7 +993,7 @@ export function createEar({ sampleRate }) {
   return {
     quiet,
     forget,
-    status: () => state,
+    status: () => last < clippedUntil ? { ...state, clipping: true } : state,
     observations: () => done.splice(0),
 
     mute(on) {
@@ -997,9 +1001,20 @@ export function createEar({ sampleRate }) {
       if (off) forget();
     },
 
-    push(pcm, endMs) {
+    push(pcm, endMs, clipped) {
       if (last != null && Math.abs(endMs - (pcm.length / sampleRate) * 1000 - last) > 1000) forget();
       last = endMs;
+      if (clipped == null) {
+        for (let i = 0; i < pcm.length; i++) if (full(pcm[i])) clipped = true;
+      }
+      if (clipped) {
+        if (endMs >= clippedUntil || fill) {
+          forget();
+          passes.clear();
+        }
+        clippedUntil = endMs + 3000;
+        return [];
+      }
       const made = [];
       for (let i = 0; i < pcm.length; ) {
         const take = Math.min(size - fill, pcm.length - i);

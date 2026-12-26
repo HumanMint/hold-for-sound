@@ -60,6 +60,35 @@ function named({ at = [], each, ...run }) {
 }
 const aircraftNamed = (seconds) => Object.keys(seconds).filter((key) => !key.startsWith('null/'));
 
+test('clipping from the start cannot become the background, and the warning lasts three clean seconds', () => {
+  const ear = createEar({ sampleRate: RATE });
+  const clipped = Float32Array.from({ length: RATE }, (_, i) => Math.min(32767 / 32768, Math.max(-1, 2 * Math.sin(i * Math.PI / 8))));
+  const clean = Float32Array.from(clipped, (v) => v / 10);
+  for (let s = 1; s <= 30; s++) ear.push(clipped, START + s * 1000);
+  assert.equal(ear.status().clipping, true);
+  assert.equal(ear.status().ready, false);
+  assert.equal(ear.status().background, null);
+  assert.deepEqual(ear.observations(), []);
+  for (let s = 31; s <= 32; s++) ear.push(clean, START + s * 1000);
+  assert.equal(ear.status().clipping, true);
+  ear.push(clean, START + 33_000);
+  assert.ok(!ear.status().clipping);
+  for (let s = 34; s <= 52; s++) ear.push(clean, START + s * 1000);
+  assert.ok(ear.status().ready && ear.status().background < -20);
+});
+
+test('a clean loud tone and a stray full-scale sample do not clip, even across blocks', () => {
+  const ear = createEar({ sampleRate: RATE });
+  const clean = Float32Array.from({ length: RATE }, (_, i) => 0.9999 * Math.sin(i * Math.PI / 8));
+  clean[0] = 1;
+  for (let s = 1; s <= 22; s++) ear.push(clean, START + s * 1000);
+  assert.ok(ear.status().ready && !ear.status().clipping);
+  ear.push(Float32Array.of(32767 / 32768), START + 22_000 + 1000 / RATE);
+  assert.ok(!ear.status().clipping);
+  ear.push(Float32Array.of(32767 / 32768), START + 22_000 + 2000 / RATE);
+  assert.equal(ear.status().clipping, true);
+});
+
 test('a tone lands in the right bin at the right level, at any sample rate and block size', () => {
   for (const sampleRate of [16000, 44100, 48000]) {
     const pcm = Float32Array.from({ length: 2.05 * sampleRate }, (_, i) => 0.5 * Math.sin((2 * Math.PI * 440 * i) / sampleRate));

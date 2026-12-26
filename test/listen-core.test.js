@@ -724,6 +724,28 @@ test('mute, background reset, changed environment and stale flight data remove q
   }
 });
 
+test('clipping cancels quiet helicopter evidence and discards the pass being measured', () => {
+  const r = rig({ slider: 60 });
+  r.windows = [{ hex: 'rotor1', category: 'A7', start: START, end: START + 180_000 }];
+  r.poll();
+  r.core.begin('mic', RATE);
+  r.listen(50, quiet());
+  assert.deepEqual(r.audibility.hexes, ['rotor1']);
+  r.core.hear(new Float32Array(128).fill(1), START + 50_008);
+  assert.deepEqual(r.audibility.hexes, []);
+  assert.equal(r.warning(r.windows).state, 'hold');
+
+  const pass = rig({ slider: 60 });
+  pass.traffic = [jet];
+  pass.poll();
+  pass.core.begin('mic', RATE);
+  const voice = quiet();
+  pass.listen(65, voice);
+  pass.core.hear(new Float32Array(128).fill(-1), START + 65_008);
+  pass.listen(50, voice);
+  assert.deepEqual(pass.core.list, []);
+});
+
 test('one helicopter leaving keeps the evidence gathered for another', () => {
   const r = rig();
   const a = { hex: 'rotor1', category: 'A7', start: START, end: START + 180_000 };
