@@ -746,6 +746,25 @@ test('clipping cancels quiet helicopter evidence and discards the pass being mea
   assert.deepEqual(pass.core.list, []);
 });
 
+test('hold history belongs to the set and mic place and survives starting and stopping listening', () => {
+  const r = rig();
+  r.poll();
+  r.core.forecast.hold(true, START);
+  r.core.begin('mic', RATE);
+  r.core.forecast.hold(false, START + 5000);
+  r.core.stop();
+  r.poll();
+  assert.deepEqual(r.core.forecast.banner, [[START, START + 5000]]);
+  r.pg.setEnv('indoors');
+  r.poll();
+  assert.deepEqual(r.core.forecast.banner, []);
+  r.core.forecast.hold(true, START + 6000);
+  assert.deepEqual(r.core.forecast.banner, [[START + 6000, null]]);
+  r.pg.setSite(B);
+  r.poll();
+  assert.deepEqual(r.core.forecast.banner, []);
+});
+
 test('one helicopter leaving keeps the evidence gathered for another', () => {
   const r = rig();
   const a = { hex: 'rotor1', category: 'A7', start: START, end: START + 180_000 };
