@@ -115,6 +115,9 @@ test('sustained clipping invalidates a learned background and only clean sound r
   assert.ok(ear.status().ready && Math.abs(ear.status().background + 65) <= 0.5);
 });
 
+// Whether the detector on the whole sound, clips and all, has something to hear.
+const sounds = (ear) => ear.whole().noise || ear.whole().rise >= 3;
+
 test('clipping is a sound heard only when the level it is part of stands over the background', () => {
   // What is loud, and what clips, as [from, to] in seconds; and whether that is a sound heard.
   const cases = [
@@ -137,10 +140,10 @@ test('clipping is a sound heard only when the level it is part of stands over th
       const pcm = (within(noise, s) ? loud : quiet).render([], START, at, 0.1);
       for (let i = 0; i < pcm.length; i++) if (within(clips, s + i / RATE)) pcm[i] = (i >> 3) & 1 ? 1 : -1;
       ear.push(pcm, at + 100);
-      if (s > 40) said ||= !!ear.status().loud;
+      if (s > 40) said ||= sounds(ear);
     }
     assert.equal(said, heard, name);
-    assert.ok(!ear.status().loud, `${name}, long over`);
+    assert.ok(!sounds(ear), `${name}, long over`);
   }
 });
 
@@ -152,10 +155,10 @@ test('a clipped noise that fades is heard until it is nearly gone, as any noise 
   ear.push(new Float32Array(RATE / 10).fill(1), START + 50_100);
   for (let s = 50.1; s < 64; s++) {
     ear.push(room(42.6, s, 1), START + s * 1000 + 1000);
-    assert.ok(ear.status().loud, `${s} s`);
+    assert.ok(sounds(ear), `${s} s`);
   }
   ear.push(room(40, 64.1, 10), START + 74_100);
-  assert.equal(!!ear.status().loud, false, 'over');
+  assert.equal(sounds(ear), false, 'over');
 });
 
 test('a clip hides no noise while the background is learned, after a lull, or in a fade', () => {
@@ -176,7 +179,7 @@ test('a clip hides no noise while the background is learned, after a lull, or in
       const pcm = voices.get(level).render([], START, at, 0.1);
       if (b === clip * 10) pcm.fill(1, 0, 2);
       ear.push(pcm, at + 100);
-      if (b / 10 >= from && b / 10 < to && ear.status().loud) heard++;
+      if (b / 10 >= from && b / 10 < to && sounds(ear)) heard++;
     }
     assert.equal(heard > 0, true, name);
   }
@@ -189,12 +192,12 @@ test('muting, or learning the background again, forgets clipped sound too', () =
     ear.push(quiet.render([], START, START, 35), START + 35_000);
     ear.push(Float32Array.from({ length: 8 * RATE }, (_, i) => ((i >> 3) & 1 ? 1 : -1)), START + 43_000);
     ear.push(quiet.render([], START, START + 43_000, 0.1), START + 43_100);
-    assert.equal(!!ear.status().loud, true, 'heard');
+    assert.equal(sounds(ear), true, 'heard');
     how(ear);
-    assert.equal(!!ear.status().loud, false, 'forgotten');
+    assert.equal(sounds(ear), false, 'forgotten');
     back(ear);
     ear.push(quiet.render([], START, START + 43_100, 0.4), START + 43_500);
-    assert.equal(!!ear.status().loud, false, 'forgotten');
+    assert.equal(sounds(ear), false, 'forgotten');
   }
 });
 

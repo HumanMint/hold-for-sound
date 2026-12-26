@@ -1,5 +1,5 @@
-// Quiet microphone evidence for this window only. A sound that clipped is heard too (`loud`), but a clap
-// only starts the quiet again.
+// Quiet microphone evidence for this window only. listen-core.js asks twice, of the engine and of its detector
+// on the whole sound, and believes only what both say.
 // shortcut: 20 s of continuous listening and a 3 dB rise are uncalibrated; check more aircraft and inputs.
 export const UNHEARD_MS = 20_000;
 export const MIC_FRESH_MS = 2000;
@@ -13,7 +13,7 @@ export function unheard(known, windows, now, sample) {
   if (bad) return [];
   const s = sample?.status;
   const fresh = s?.signal && s.at != null && now >= s.at && now - s.at <= MIC_FRESH_MS;
-  const sound = s?.loud || (fresh && (s.rise >= 3 || s.noise || s.heard?.length));
+  const sound = fresh && (s.rise >= 3 || s.noise || s.heard?.length);
   const clean = fresh && s.ready && Number.isFinite(s.rise);
   const out = [];
   for (const w of windows) {

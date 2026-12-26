@@ -72,10 +72,26 @@ export function createCore({ load, save, send, clock = Date.now, changed = () =>
   let back = 0; // when flight data last turned fresh after being old: passes reaching back before it are not learned
   let cut = false; // flight data that was there has gone old, and not yet come back
   let gaps = []; // [[from, to], ...]: the stretches in which flight data was old. The last `to` is Infinity until it is fresh again
-  const quiet = new Map(); // what was heard and how long it stayed quiet in each helicopter window
-  let hushed = false; // the page was last told of a window in which nothing is heard
-  const tell = (at, hexes) => { hushed = hexes.length > 0; send('hfs:audibility', { at, hexes }); };
-  const clearQuiet = () => { quiet.clear(); tell(clock(), []); };
+  // What was heard and how long it stayed quiet in each helicopter window, by the engine and by its
+  // detector on the whole sound (hear.js). Only a window that both find quiet is said to be.
+  const [clean, whole] = [0, 1].map(() => ({ known: new Map(), at: null, hexes: [] }));
+  let hushed = false; // the page was last told of such a window
+  function judge(side, at, sample) {
+    side.at = at;
+    side.hexes = unheard(side.known, feed?.windows ?? [], clock(), sample);
+  }
+  function tell() {
+    const hexes = clean.hexes.filter((hex) => whole.hexes.includes(hex));
+    hushed = hexes.length > 0;
+    send('hfs:audibility', { at: hushed ? Math.min(clean.at, whole.at) : clock(), hexes });
+  }
+  function clearQuiet() {
+    for (const side of [clean, whole]) {
+      side.known.clear();
+      Object.assign(side, { at: null, hexes: [] });
+    }
+    tell();
+  }
   const heard = []; // { at, rise } once a second: how far the sound was above the background
   const tones = new Map(); // hex -> { hz: [...], fundamental, confidence }: aircraft matched by pitch
   let seenAt = null; // `at` of the last engine status dealt with
@@ -224,9 +240,10 @@ export function createCore({ load, save, send, clock = Date.now, changed = () =>
       forecast.update(feed);
       if (!gate()) {
         ear?.update(feed);
-        if (quiet.size) {
-          const hexes = unheard(quiet, feed.windows, clock());
-          tell(seenAt, hexes);
+        if (clean.known.size || whole.known.size) {
+          judge(clean, clean.at);
+          judge(whole, whole.at);
+          tell();
         }
       }
       sync();
@@ -255,17 +272,16 @@ export function createCore({ load, save, send, clock = Date.now, changed = () =>
       const old = gate();
       const columns = ear.push(pcm, endMs, source === 'demo' ? false : clipped);
       const s = ear.status();
-      // At once, since clips can keep the engine from its next reading for as long as the sound lasts.
-      if (s.loud) {
-        const hexes = unheard(quiet, feed?.windows ?? [], clock(), { status: s, demo: source === 'demo', stale: old });
-        if (hushed) tell(clock(), hexes);
+      const w = ear.whole();
+      if (w.at != null && w.at !== whole.at) {
+        judge(whole, w.at, { status: w, demo: source === 'demo', stale: old });
+        if (hushed) tell(); // at once: the engine's next reading can be a second away, or more after a clip
       }
       if (clipping !== !!s.clipping) {
         clipping = !!s.clipping;
         if (clipping) {
-          const at = clock();
-          const hexes = unheard(quiet, feed?.windows ?? [], at, { status: s, stale: old });
-          tell(at, hexes);
+          judge(clean, clock(), { status: s, stale: old });
+          tell();
         }
         changed();
       }
@@ -274,7 +290,8 @@ export function createCore({ load, save, send, clock = Date.now, changed = () =>
       since.push(...columns);
       if (s.at == null || s.at === seenAt) return columns;
       seenAt = s.at;
-      tell(s.at, unheard(quiet, feed?.windows ?? [], clock(), { status: s, demo: source === 'demo', stale: old }));
+      judge(clean, s.at, { status: s, demo: source === 'demo', stale: old });
+      tell();
       // The engine's level is smoothed over 6 s, so it describes the moment 3 s before.
       if (s.ready && !s.clipping) heard.push({ at: s.at - 3000, rise: s.rise });
       while (heard[0]?.at < s.at - 240_000) heard.shift();
