@@ -39,6 +39,8 @@ frame.onload = async () => {
     dialog.close();
   }
   frame.height = 740;
+  // Keep the same width when the level disappears and the list gets shorter.
+  root.style.overflowY = 'scroll';
   for (const width of [320, 358, 360, 390, 394, 430]) for (const zoom of [1, 1.25, 1.5, 2]) {
     frame.width = width;
     root.style.zoom = zoom;
@@ -59,11 +61,20 @@ frame.onload = async () => {
     }
   }
   frame.width = 360;
+  root.style.overflowY = '';
   root.style.zoom = 1;
   root.dataset.started = '';
-  for (const size of [24, 32]) for (const open of [false, true]) {
+  for (const size of [24, 32]) for (const open of [false, true]) for (const stale of [false, true]) {
     root.style.fontSize = size + 'px';
+    find('#status').className = stale ? '' : 'soon';
+    find('#status').toggleAttribute('data-stale', stale);
+    find('#word').textContent = stale ? 'No data' : 'Heads up';
+    find('#count').textContent = stale ? '' : '0:58';
     find('.rows li').classList.toggle('selected', open);
+    for (const [s, value] of [['.when', '0:58'], ['.lasts', 'for 0:24'], ['.sure', 'confidence'], ['dd', 'Descending']]) {
+      find(s).textContent = stale ? '—' : value;
+    }
+    check((rect('.level').width > 0) === !stale, 'Show a level only on fresh data');
     check(root.scrollWidth <= 360, 'Large text widened the page');
     for (const s of ['.who', '.when', '.sure', ...(open ? ['dd'] : [])]) {
       const el = find(s);
@@ -89,7 +100,7 @@ frame.srcdoc = `<!doctype html><html data-started>
   </section>
   <section id="map"></section>
   <section class="traffic"><ol class="rows"><li>
-    <button><span class="when">0:58</span><span class="lasts">for 0:24</span><span class="who">UAL1169</span><span class="heard"><span class="sure">confidence</span></span></button>
+    <button><span class="when">0:58</span><span class="lasts">for 0:24</span><span class="who">UAL1169</span><span class="heard"><span class="level"><span class="meter"></span> faint</span><span class="sure">confidence</span></span></button>
     <dl class="facts"><div><dt>Vertical rate</dt><dd>Descending</dd></div></dl>
   </li></ol></section>
   <ul id="log"><li><time>12:34:56</time><span>UAL1169</span></li></ul>
