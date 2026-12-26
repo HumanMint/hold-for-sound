@@ -31,8 +31,15 @@ class Element extends EventTarget {
   replaceChildren(...nodes) { this.children = nodes; }
   append(...nodes) { this.children.push(...nodes); }
   prepend(...nodes) { this.children.unshift(...nodes); }
-  insertBefore(node, at) { this.children.splice(at ? this.children.indexOf(at) : this.children.length, 0, node); }
-  remove() {}
+  insertBefore(node, at) {
+    node.remove();
+    node.parent = this;
+    this.children.splice(at ? this.children.indexOf(at) : this.children.length, 0, node);
+  }
+  remove() {
+    if (this.parent) this.parent.children.splice(this.parent.children.indexOf(this), 1);
+    this.parent = null;
+  }
   animate() {}
   focus() {}
   select() {}
@@ -64,7 +71,7 @@ export async function open(t, { saved, answer }) {
   $('row').content = new Element();
   const doc = Object.assign(new EventTarget(), {
     getElementById: $, querySelector: (name) => $(name), createElement: () => new Element(),
-    documentElement: new Element(), activeElement: new Element(), title: '', hidden: false, visibilityState: 'visible',
+    scrollingElement: new Element(), documentElement: new Element(), activeElement: new Element(), title: '', hidden: false, visibilityState: 'visible',
   });
   const store = new Map(saved ? [['hfs', JSON.stringify(saved)]] : []);
   const win = new EventTarget();

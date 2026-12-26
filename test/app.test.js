@@ -45,6 +45,57 @@ test('No data keeps the aircraft and open details without old times or confidenc
   assert.match(facts().Audible, / to /);
 });
 
+const pair = (a, b) => [jet(a), jet(b, { hex: 'bbb222', flight: 'TST2' })];
+
+test('aircraft already audible keep their order, but the next ones follow their start times', async (t) => {
+  let planes = pair(0, 1);
+  const page = await open(t, { saved: saved(), answer: () => sky(planes) });
+  const order = () => page.$('upcoming').children.map((r) => r.dataset.hex);
+  assert.deepEqual(order(), ['aaa111', 'bbb222']);
+  planes = pair(1, 0);
+  await page.tick(5);
+  assert.deepEqual(order(), ['aaa111', 'bbb222']);
+  planes = pair(12, 10);
+  await page.tick(5);
+  assert.deepEqual(order(), ['bbb222', 'aaa111']);
+});
+
+for (const openRow of [true, false]) {
+  test(`the ${openRow ? 'open' : 'focused'} aircraft stays in view when it becomes first`, async (t) => {
+    let planes = pair(8, 10);
+    const page = await open(t, { saved: saved(), answer: () => sky(planes) });
+    const box = page.$('.traffic');
+    const list = page.$('upcoming');
+    const row = list.children[1];
+    if (openRow) await page.send('hfs:select', { hex: row.dataset.hex });
+    else page.doc.activeElement.closest = () => row;
+    Object.assign(box, { scrollHeight: 650, clientHeight: 320, scrollTop: 95 });
+    box.getBoundingClientRect = () => ({ top: 0, bottom: 320 });
+    row.getBoundingClientRect = () => ({ top: 40 + list.children.indexOf(row) * 95 - box.scrollTop, bottom: 135 });
+    planes = pair(10, 8);
+    await page.tick(5);
+    assert.equal(list.children[0], row);
+    assert.equal(row.getBoundingClientRect().top, 40);
+  });
+}
+
+test('the timeline stays put below a changing list unless the page is scrolling', async (t) => {
+  let planes = [jet(8)];
+  const page = await open(t, { saved: saved(), answer: () => sky(planes) });
+  const root = page.doc.scrollingElement;
+  Object.assign(root, { scrollTop: 900, clientHeight: 844 });
+  const top = () => 883 + 117 * page.$('upcoming').children.length - root.scrollTop;
+  page.$('listen').getBoundingClientRect = () => ({ top: top() });
+  planes = pair(8, 10);
+  await page.tick(5);
+  assert.equal(top(), 100);
+  const update = page.events.findLast(([name]) => name === 'update')[1];
+  page.win.dispatchEvent(new Event('scroll'));
+  update.windows.pop();
+  await page.send('hfs:audibility', null);
+  assert.equal(root.scrollTop, 1017, 'leave the scroll alone');
+});
+
 // A public server's answers: one kept for 10 s, and its age and what is left of it as each request comes.
 const cached = (rows, every = 10) => {
   let hit = null;

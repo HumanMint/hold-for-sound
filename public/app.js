@@ -453,6 +453,42 @@ function placeBar() {
 addEventListener('scroll', placeBar, { passive: true });
 addEventListener('resize', placeBar);
 
+const traffic = document.querySelector('.traffic');
+let scrolled = -Infinity;
+const scrolling = () => (scrolled = performance.now());
+addEventListener('scroll', scrolling, { passive: true });
+traffic.addEventListener('scroll', scrolling, { passive: true });
+
+// Measure before and after the list changes. Correct only what the page did not already keep in place,
+// and never pull a moving list back to an aircraft the reader has scrolled past.
+function keepPlace(focused) {
+  if (performance.now() - scrolled < 150) return;
+  const page = document.scrollingElement;
+  const timeline = $('listen');
+  if (page.scrollTop > 0) {
+    const top = timeline.getBoundingClientRect().top;
+    if (top < page.clientHeight / 2) return () => {
+      const shift = timeline.getBoundingClientRect().top - top;
+      if (shift) page.scrollTop += shift;
+    };
+  }
+  if (!focused && !selected) return;
+  const box = traffic.getBoundingClientRect();
+  const find = (hex) => [...listed.keys()].find((li) => li.dataset.hex === hex);
+  for (const row of [focused, selected && find(selected)]) {
+    if (!row) continue;
+    const { top, bottom } = row.getBoundingClientRect();
+    if (bottom <= box.top || top >= box.bottom) continue;
+    return () => {
+      const current = find(row.dataset.hex);
+      if (current) {
+        const shift = current.getBoundingClientRect().top - top;
+        if (shift) traffic.scrollTop += shift;
+      }
+    };
+  }
+}
+
 // One row per aircraft. A row is kept from one second to the next and only moved or changed when it
 // has to be, so the one under the pointer or holding keyboard focus doesn't jump.
 function list(el, items, now) {
@@ -576,6 +612,7 @@ function render() {
   const failure = retry + (retry ? feedError.replace(' Retrying automatically.', '') : feedError);
   if (feedError) put($('feed'), failure);
   if (!state) {
+    const restore = keepPlace(document.activeElement.closest('.traffic li'));
     for (const [li, { w, ac }] of listed) fill(li, w, ac, null);
     const waiting = !lastData && !feedError;
     // The request can work while the feed itself has fallen behind: that is not this device's fault.
@@ -589,6 +626,7 @@ function render() {
       waiting ? 'for flight data' : "Don't rely on this page",
       waiting ? '' : `${lastData ? `Last data ${mmss(now - lastData)} ago. ` : ''}${why}`,
     );
+    restore?.();
     return;
   }
 
@@ -674,13 +712,20 @@ function render() {
   }
 
   // A row that changes place or list can lose keyboard focus: put it back on the same aircraft.
-  const focused = document.activeElement.closest('.traffic li')?.dataset.hex;
+  const focused = document.activeElement.closest('.traffic li');
+  const restore = keepPlace(focused);
+  // Start times that are already past are tied for the list only. Keep the previous order for them.
+  const rank = new Map([...$('upcoming').children].map((li, i) => [li.dataset.hex, i]));
+  live.sort((a, b) => a.start <= now && b.start <= now
+    ? (rank.get(a.hex) ?? rank.size) - (rank.get(b.hex) ?? rank.size)
+    : a.start - b.start);
   listed.clear();
   list($('upcoming'), live, now);
   list($('ground'), taxiing, now);
-  if (focused && !document.activeElement.closest('.traffic li')) document.querySelector(`.traffic li[data-hex="${focused}"] button`)?.focus();
+  if (focused && !document.activeElement.closest('.traffic li')) document.querySelector(`.traffic li[data-hex="${focused.dataset.hex}"] button`)?.focus({ preventScroll: true });
   put($('none'), fast || taxi || !site.runways ? 'None predicted.' : `None in the next ${HORIZON_S / 60} minutes.`);
   $('none').hidden = live.length > 0;
+  restore?.();
 }
 
 form.addEventListener('input', (e) => {
@@ -728,16 +773,15 @@ document.addEventListener('hfs:audibility', (e) => {
 // How late the feed has been running here. Taken up at the next poll, which works the windows out again.
 document.addEventListener('hfs:timing', (e) => (timing = { offsets: e.detail.offsets ?? {}, lag: e.detail.lag ?? null }));
 // Both lists: an aircraft that will be heard, or one that is taxiing.
-document.querySelector('.traffic').addEventListener('click', (e) => {
+traffic.addEventListener('click', (e) => {
   const hex = e.target.closest('button')?.closest('li')?.dataset.hex; // the row itself, not its details
   if (hex) send('hfs:select', { hex: hex === selected ? null : hex });
 });
 document.addEventListener('hfs:select', (e) => {
   selected = e.detail.hex;
-  const box = document.querySelector('.traffic');
   render(); // fills in the details of the row just opened
   // Beside the map the list scrolls inside its own box, so bring an aircraft picked on the map into view.
-  if (box.scrollHeight > box.clientHeight) box.querySelector('.selected')?.scrollIntoView({ block: 'nearest' });
+  if (traffic.scrollHeight > traffic.clientHeight) traffic.querySelector('.selected')?.scrollIntoView({ block: 'nearest' });
 });
 form.addEventListener('change', save);
 // Look up what is in the field and start watching it. `mine`: the field holds this device's location,
