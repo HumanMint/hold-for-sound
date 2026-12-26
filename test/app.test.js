@@ -334,6 +334,19 @@ test('a changed mic place, level or learned level is worked out at once, with th
   assert.equal(page.said().word, 'No data');
 });
 
+test('a new mic place gets the Hold even when its end has not changed', async (t) => {
+  const page = await once(t, [jet(-4)]);
+  await page.tick(12);
+  const hold = latest(page, 'status');
+  assert.ok(hold.checking);
+  await page.tick(1);
+  page.events.length = 0;
+  await page.change('env', 'stage');
+  assert.equal(latest(page, 'update').env, 'stage');
+  assert.deepEqual(page.events.filter(([name]) => name === 'status').map(([, d]) => d), [hold]);
+  checkState(page, 'hold', 'Hold');
+});
+
 test('a level learned from an update is worked out after the rest of the page has had that update', async (t) => {
   const page = await open(t, { saved: saved(), answer: () => sky([jet(0, { alt_baro: 20_000, gs: 300 })]) });
   const got = [];

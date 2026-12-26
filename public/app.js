@@ -75,7 +75,7 @@ document.addEventListener('hfs:share', (e) => {
 //               is an estimate. An aircraft
 //               the feed has dropped can still be in `tracks` and `windows`, with no row in `aircraft`
 //               (lost.js has the rules). Nothing may show an estimate as a reported position.
-//   hfs:status  from here when the banner changes. detail: { state, until, checking, early, unsure, notHeard }:
+//   hfs:status  when the banner changes or a hold continues in a new mic place. detail: { state, until, checking, early, unsure, notHeard }:
 //               `state` is 'hold', 'soon', 'clear', or '' when there is nothing to go on. It is the one
 //               status every part of the page shows. The rest is steady() in status.js as the banner
 //               shows it: `until` the epoch ms it counts down to (null for none), `checking` a hold kept
@@ -158,6 +158,7 @@ const airportsOf = (list) => [...new Set(list.map((w) => w.airport))].join(' and
 let weather = null;
 let update = null;
 function sendUpdate(detail) {
+  if (update?.env !== detail.env && trusted?.state === 'hold') told = ''; // the new forecast needs its own strip
   update = detail;
   send('hfs:update', detail);
 }
