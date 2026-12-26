@@ -20,7 +20,7 @@
    page ends that much lower, so its last lines can be scrolled clear of them. */
 @media (max-width: 45.99rem) {
   #marks { position: fixed; inset: auto 0 0; z-index: 3; padding: 0.5rem var(--right) max(0.5rem, env(safe-area-inset-bottom, 0px)) var(--left); background: var(--bg); border-top: 1px solid var(--line); }
-  #marks button { flex: 1; height: 3rem; line-height: 1.2; white-space: normal; } /* large text: two lines, never cut */
+  #marks button { flex: 1; min-height: 3rem; padding: 0.125rem min(0.875rem, 2vw); line-height: 1.2; white-space: normal; }
   body:has(#marks:not([hidden])) { padding-bottom: calc(6rem + env(safe-area-inset-bottom, 0px)); }
 }
 
