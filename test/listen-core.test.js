@@ -785,7 +785,7 @@ test('a clap only restarts the quiet, lasting clipping is heard for the whole wi
   assert.equal(r.warning(r.windows).state, 'hold');
   r.listen(5, quiet());
   assert.deepEqual(r.audibility.hexes, ['rotor1']);
-  r.listen(10, { render: () => new Float32Array(5 * RATE).fill(1) });
+  r.listen(10, { render: () => Float32Array.from({ length: 5 * RATE }, (_, i) => ((i >> 3) & 1 ? 1 : -1)) });
   r.listen(60, quiet());
   assert.equal(r.warning(r.windows).state, 'hold');
 

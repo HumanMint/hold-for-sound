@@ -244,6 +244,17 @@ test('a small clock correction after a sleep cannot bring back a Clear', async (
   checkState(page, '', 'No data');
 });
 
+test('a small clock correction after a sleep cannot keep a Clear past its time', async (t) => {
+  const page = await once(t, []);
+  await page.advance(9000);
+  page.setClock(10_000);
+  await page.send('hfs:select', { hex: 'aaa111' });
+  await page.advance(900);
+  page.setClock(-600);
+  await page.advance(200);
+  checkState(page, '', 'No data');
+});
+
 test('a redraw between two small clock changes cannot keep stale data clear', async (t) => {
   const page = await once(t, []);
   await page.advance(19_100);

@@ -1,5 +1,5 @@
-// Quiet microphone evidence for this window only. Clipping that lasts, or cuts into a noise, is
-// a sound heard; a clap only starts the quiet again.
+// Quiet microphone evidence for this window only. A sound that clipped is heard too (`loud`), but a clap
+// only starts the quiet again.
 // shortcut: 20 s of continuous listening and a 3 dB rise are uncalibrated; check more aircraft and inputs.
 export const UNHEARD_MS = 20_000;
 export const MIC_FRESH_MS = 2000;
