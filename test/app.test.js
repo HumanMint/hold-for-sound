@@ -230,6 +230,17 @@ test('a redraw between two small clock changes cannot keep stale data clear', as
   assert.equal(latest(page, 'update').dataAt, 0);
 });
 
+test('a clock reset on a five-second poll asks for flight data only once', async (t) => {
+  const page = await open(t, { saved: saved(), answer: () => sky() });
+  await page.advance(4900);
+  page.setClock(-11_000);
+  await page.advance(100);
+  assert.equal(page.asked.length, 2);
+  checkState(page, 'clear', 'Clear');
+  await page.tick(5);
+  assert.equal(page.asked.length, 3);
+});
+
 test('a clock change on return asks once, on the tick that starts a fresh sky', async (t) => {
   const page = await open(t, { saved: saved(), answer: () => sky() });
   await page.show(false);

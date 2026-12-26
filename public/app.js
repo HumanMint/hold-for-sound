@@ -988,7 +988,9 @@ if (!useCrew && site) {
   showSite();
   poll();
 }
-setInterval(poll, 5000);
+setInterval(() => {
+  if (!setBack(ticked, stamp())) poll(); // the reset below makes its own request
+}, 5000);
 // Compare a whole second at a time. Redraws in between must not hide two small clock changes.
 let ticked = stamp();
 setInterval(() => {
