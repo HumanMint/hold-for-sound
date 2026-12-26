@@ -87,6 +87,14 @@ frame.onload = async () => {
       check(range.getClientRects().length === 1, s + ' split across lines');
     }
   }
+  frame.width = 820;
+  frame.height = 1180;
+  find('#status').className = 'soon';
+  find('#status').removeAttribute('data-stale');
+  find('#word').textContent = 'Heads up';
+  find('#count').textContent = '0:17';
+  for (let i = 0; i < 3; i++) await next();
+  check(rect('#count').right <= rect('#status').right, 'Countdown cut off on an upright tablet');
   result.textContent = 'Passed';
 };
 frame.srcdoc = `<!doctype html><html data-started>
