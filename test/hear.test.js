@@ -132,6 +132,17 @@ test('clipping from the start cannot become the background, and the warning last
   assert.ok(ear.status().ready && ear.status().background < -20);
 });
 
+test('setting the clock back does not bring back a clipping warning', () => {
+  const ear = createEar({ sampleRate: RATE });
+  const clean = new Float32Array(RATE).fill(0.01);
+  ear.push(clean, START, true);
+  assert.ok(ear.status().clipping);
+  for (let i = 1; i <= 4; i++) ear.push(clean, START + i * 1000);
+  assert.ok(!ear.status().clipping);
+  ear.push(clean, START - 5000);
+  assert.ok(!ear.status().clipping);
+});
+
 test('a clean loud tone and a stray full-scale sample do not clip, even across blocks', () => {
   const ear = createEar({ sampleRate: RATE });
   const clean = Float32Array.from({ length: RATE }, (_, i) => 0.9999 * Math.sin(i * Math.PI / 8));

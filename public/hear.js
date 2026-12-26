@@ -1009,7 +1009,10 @@ export function createEar({ sampleRate }) {
 
     push(pcm, endMs, clipped) {
       const start = endMs - (pcm.length / sampleRate) * 1000;
-      if (last != null && Math.abs(start - last) > 1000) forget();
+      if (last != null && Math.abs(start - last) > 1000) {
+        clipStart = lastClip = -Infinity;
+        forget();
+      }
       last = endMs;
       if (clipped == null) {
         for (let i = 0; i < pcm.length; i++) if (full(pcm[i])) clipped = true;
