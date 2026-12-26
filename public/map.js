@@ -3,7 +3,7 @@
 import { windReadout } from './map-wind.js';
 import { CLASS_NAME, located, local } from './predict.js';
 import { STALE_MS, SOON_MS } from './status.js'; // when the page stops trusting its data, and when "clear" becomes "heads up"
-import { metresPerPixel, zoomFor, tiles, toScreen, sample, edge, clearSpot, overlaps, hit, place, labelSides, ringStep, compass, CUT_M, easeOut, morph, heardOn, heardNow, clocks, moving, trustLeftS, wording } from './map-geo.js';
+import { metresPerPixel, zoomFor, tiles, toScreen, sample, edge, clearSpot, overlaps, hit, place, labelSides, ringStep, compass, CUT_M, easeOut, morph, heardOn, heardNow, clocks, moving, trustLeftS, mmss, audibleIn, wording } from './map-geo.js';
 
 // Free, keyless basemap, fetched by the browser. OpenStreetMap's tile policy asks for a visible credit,
 // the browser's own caching and Referer, and only the tiles being looked at. This map never pans, so
@@ -40,10 +40,6 @@ if (TILES) Object.assign($('.map-credit'), { href: TILES.about, textContent: TIL
 
 const send = (name, detail) => document.dispatchEvent(new CustomEvent(name, { detail }));
 const around = (p, r) => ({ x: p.x - r, y: p.y - r, w: 2 * r, h: 2 * r });
-const mmss = (ms) => {
-  const s = Math.max(0, Math.round(ms / 1000));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-};
 const put = (el, text) => el.textContent !== text && (el.textContent = text);
 const still = matchMedia('(prefers-reduced-motion: reduce)');
 
@@ -366,7 +362,7 @@ function draw() {
       ctx.lineWidth = 2;
       ctx.strokeStyle = colour;
       ctx.stroke(circle(p.x, p.y, 4.5));
-      if (chosen && source.heading != null) beside('heard now', colour, p, source.heading, 13);
+      if (chosen && source.heading != null) beside('audible now', colour, p, source.heading, 13);
     }
 
     // The selected aircraft's path is ruled in minutes from now.
@@ -421,7 +417,7 @@ function draw() {
     const e = edge(p, w, h, 11);
     // Lined up but not yet rolling, or lost by the feed: the time is a guess, so it says so.
     const guess = c.lost || c.track?.phase === 'lined up on' ? '~' : '';
-    const when = s === 'hold' ? `${c.lost ? '~' : ''}${mmss(c.win.end - now)} left` : s ? `in ${guess}${mmss(c.win.start - now)}` : c.taxiing && !stale ? 'taxiing' : '';
+    const when = s === 'hold' ? `${c.lost ? '~' : ''}${mmss(c.win.end - now, Math.ceil)} left` : s ? `in ${guess}${mmss(c.win.start - now, Math.ceil)}` : c.taxiing && !stale ? 'taxiing' : '';
     ctx.font = tagFont;
     const nameW = ctx.measureText(name(c)).width + (e.off ? 15 : 0);
     ctx.font = whenFont;
@@ -563,7 +559,7 @@ function words() {
     .filter((x) => state(x, now))
     .sort((a, b) => a.win.start - b.win.start)
     .slice(0, 6)
-    .map((x) => `${name(x)}, ${far(drawn.get(x.hex) ?? x.at)}, ${x.win.start <= now ? (x.hex === quiet ? 'not heard' : 'heard now') : `heard in ${mmss(x.win.start - now)}`}${x.lost ? ' (estimate: contact lost)' : ''}`);
+    .map((x) => `${name(x)}, ${far(drawn.get(x.hex) ?? x.at)}, ${audibleIn(x.win.start - now, x.hex === quiet)}${x.lost ? ' (estimate: contact lost)' : ''}`);
   const say = wording(craft, coming, last, banner, now);
   notice(last.dataAt === 0 ? 'No flight data for this location yet.' : stale ? `No flight data for ${mmss(now - (last.dataAt ?? last.at))}. Positions are old.` : say.notice);
   put(
