@@ -295,6 +295,30 @@ export function triedLines(status, name, most = 4) {
   });
 }
 
+// All labels share the same space. Reserve each plate as it is drawn, including
+// its padding. A smaller y is a higher peak, including on a curve still coming in.
+export function labelSpace(width, bottom, row, scale) {
+  const used = [];
+  const pad = 3 * scale;
+  return {
+    peaks(line) {
+      for (let i = 0; i < line.length; i++) {
+        const [x, y] = line[i];
+        if (y > line[i - 1]?.[1] || y > line[i + 1]?.[1]) continue;
+        used.push({ left: x - pad, right: x + pad, top: y - pad, bottom: y + pad });
+      }
+    },
+    take(x, y, w) {
+      const left = Math.max(Math.ceil(pad), Math.min(Math.round(x), Math.floor(width - w - pad)));
+      const top = Math.round(y - row / 2);
+      if (left + w + pad > width || top < 0 || top + row > bottom) return null;
+      if (used.some((p) => left - pad < p.right && left + w + pad > p.left && top < p.bottom && top + row > p.top)) return null;
+      used.push({ left: left - pad, right: left + w + pad, top, bottom: top + row });
+      return left;
+    },
+  };
+}
+
 // Which row each aircraft's name goes on so that none touch: Map hex -> row. `items` are
 // { hex, x, w } (left edge and width), most important first. `before` is the last answer: a name
 // keeps its row as the timeline slides under it, and only moves up when a higher row has room to

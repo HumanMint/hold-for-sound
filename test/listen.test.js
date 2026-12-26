@@ -5,7 +5,7 @@ import { predict } from '../public/predict.js';
 import { BINS, FMIN, FMAX } from '../public/hear.js';
 import { tune } from '../public/tune.js';
 import { morph, easeOut } from '../public/map-geo.js';
-import { layout, LOW, HIGH, curve, UNCHANGED, overOf, heardOver, levelY, pitchY, shade, rowBins, ticks, createForecast, levelAt, runs, audible, held, series, place, untrimmed, createClock, say, PROBLEMS, explain, recap, notable, siteKey, file, restore, SCALE, sameTuning, fittedLines, fitLabel, triedLines } from '../public/listen-view.js';
+import { labelSpace, layout, LOW, HIGH, curve, UNCHANGED, overOf, heardOver, levelY, pitchY, shade, rowBins, ticks, createForecast, levelAt, runs, audible, held, series, place, untrimmed, createClock, say, PROBLEMS, explain, recap, notable, siteKey, file, restore, SCALE, sameTuning, fittedLines, fitLabel, triedLines } from '../public/listen-view.js';
 
 // The parts of the listening panel that need no page. What the canvas looks like is checked by eye.
 
@@ -264,6 +264,23 @@ test('the stretches predicted audible are the ones the banner counts down to', (
   const swell = { pts: [10, 12, 30, 52, 60, 41, 20, 11, 10].map((db, i) => ({ at: START + i * 2000, db })) };
   assert.deepEqual(runs(swell, START, START + 60_000, 35).map((run) => run.map((p) => p.db)), [[30, 52, 60, 41, 20]]);
   assert.deepEqual(runs(swell, START, START + 60_000, 70), []);
+});
+
+test('timeline labels stay whole and clear of other words and visible peaks', () => {
+  const tablet = labelSpace(607, 287, 21, 1);
+  assert.equal(tablet.take(246, 12.5, 61), 246);
+  assert.equal(tablet.take(209, 20, 203), null, 'the fitted curve label would cover the name');
+  assert.equal(tablet.take(209, 42, 203), 209);
+  assert.equal(tablet.take(11, 54.5, 61), 11);
+  assert.equal(tablet.take(9, 63.5, 39), null, '1 kHz would cover another name');
+
+  const phone = labelSpace(311, 222, 21, 1);
+  phone.peaks([[190, 203], [261, 195], [270, 206], [300, 190]]);
+  assert.equal(phone.take(213, 194.5, 94), null, 'the warning level would hide the approaching peak');
+  assert.equal(phone.take(112, 162.5, 203), 105, 'the time of the last data stays inside the right edge');
+  assert.equal(phone.take(10, 12, 310), null, 'no room even at the left edge');
+  assert.equal(phone.take(10, 4, 40), null, 'no partial row above the chart');
+  assert.equal(phone.take(10, 220, 40), null, 'no partial row over the rail');
 });
 
 test('names keep to their rows as the timeline slides, and never touch', () => {
