@@ -2,10 +2,10 @@ import { ENVIRONMENTS, CLASS_NAME, HORIZON_S, ifDeparts, unseen } from './predic
 import { freshWeather } from './weather.js';
 import { parse as crewParse, link as crewLink, matches as crewMatches } from './crew.js';
 import { follow } from './lost.js';
-import { notHeard } from './unheard.js';
+import { notHeard, MIC_FRESH_MS } from './unheard.js';
 import { widen } from './widen.js';
 import { remember, motion, arrivals } from './motion.js';
-import { status, steady, staleAfter } from './status.js';
+import { status, steady, staleAfter, SOON_MS } from './status.js';
 import { locate, blocked, failed, WAIT_MS } from './locate.js';
 import { engine, shape, ENGINE_NAME } from './engine.js';
 import { details, where } from './details.js';
@@ -20,8 +20,8 @@ $('change').addEventListener('click', () => {
   settings.scrollTop = 0;
 });
 $('close-settings').addEventListener('click', () => settings.close());
-const mmss = (ms) => {
-  const s = Math.max(0, Math.round(ms / 1000));
+const mmss = (ms, round = Math.round) => {
+  const s = Math.max(0, round(ms / 1000));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 };
 // The page is brought up to date every second. Only text that changed is touched, so nothing flickers
@@ -49,7 +49,7 @@ const inUse = new Set(); // "AIRPORT RUNWAY" for runway directions seen in use
 const known = new Map(); // hex -> the feed row behind its last prediction, so one the feed loses can be carried on (lost.js)
 const moves = new Map(); // hex -> its last few reports, for how it has been moving (motion.js)
 let selected = null; // hex of the aircraft picked in the list, on the map, or on the timeline
-let listedAt = 0; // when the list was last brought up to date
+const listed = new Map(); // row -> last trusted prediction and report, even if the next answer is stale
 let shareToken = '';
 let shared = ''; // added to the feed request while this session is being shared (share.js)
 let unshare = new AbortController(); // cancels a feed request that names a session no longer shared
@@ -261,7 +261,7 @@ const paused = () => document.hidden && !shared && Math.min(since(turnedAt), sin
 document.addEventListener('visibilitychange', () => {
   turnedAt = stamp();
   if (document.hidden) return;
-  poll();
+  if (!setBack(ticked, turnedAt)) poll(); // after a clock change render forgets the old sky first
   render();
 });
 
@@ -397,7 +397,8 @@ function rework() {
 function forget() {
   newest = ++turns; // whatever is still on its way was asked for before this
   held = weather = shown = null;
-  lastData = listedAt = every = 0;
+  lastData = every = 0;
+  listed.clear();
   holding = false;
   anew = true;
   windows = [];
@@ -452,6 +453,42 @@ function placeBar() {
 addEventListener('scroll', placeBar, { passive: true });
 addEventListener('resize', placeBar);
 
+const traffic = document.querySelector('.traffic');
+let scrolled = -Infinity;
+const scrolling = () => (scrolled = performance.now());
+addEventListener('scroll', scrolling, { passive: true });
+traffic.addEventListener('scroll', scrolling, { passive: true });
+
+// Measure before and after the list changes. Correct only what the page did not already keep in place,
+// and never pull a moving list back to an aircraft the reader has scrolled past.
+function keepPlace(focused) {
+  if (performance.now() - scrolled < 150) return;
+  const page = document.scrollingElement;
+  const timeline = $('listen');
+  if (page.scrollTop > 0) {
+    const top = timeline.getBoundingClientRect().top;
+    if (top < page.clientHeight / 2) return () => {
+      const shift = timeline.getBoundingClientRect().top - top;
+      if (shift) page.scrollTop += shift;
+    };
+  }
+  if (!focused && !selected) return;
+  const box = traffic.getBoundingClientRect();
+  const find = (hex) => [...listed.keys()].find((li) => li.dataset.hex === hex);
+  for (const row of [focused, selected && find(selected)]) {
+    if (!row) continue;
+    const { top, bottom } = row.getBoundingClientRect();
+    if (bottom <= box.top || top >= box.bottom) continue;
+    return () => {
+      const current = find(row.dataset.hex);
+      if (current) {
+        const shift = current.getBoundingClientRect().top - top;
+        if (shift) traffic.scrollTop += shift;
+      }
+    };
+  }
+}
+
 // One row per aircraft. A row is kept from one second to the next and only moved or changed when it
 // has to be, so the one under the pointer or holding keyboard focus doesn't jump.
 function list(el, items, now) {
@@ -467,7 +504,9 @@ function list(el, items, now) {
     // moveBefore keeps keyboard focus on a row that changes place; browsers without it drop the focus.
     if (at !== li && li.isConnected && el.moveBefore) el.moveBefore(li, at);
     else if (at !== li) el.insertBefore(li, at);
-    fill(li, w, now);
+    const ac = feed.get(w.hex) ?? known.get(w.hex)?.ac ?? {};
+    listed.set(li, { w, ac });
+    fill(li, w, ac, now);
   });
   for (const li of old.values()) li.remove();
 }
@@ -499,10 +538,9 @@ function facts(dl, pairs) {
   pairs.forEach(([, v], i) => put(dl.children[i].lastChild, v));
 }
 
-function fill(li, w, now) {
+function fill(li, w, ac, now) {
   const set = (name, text) => put(li.querySelector(`.${name}`), text);
   pick(li);
-  const ac = feed.get(w.hex) ?? known.get(w.hex)?.ac ?? {};
   const drives = engine({ t: ac.t ?? w.t, category: ac.category ?? w.category });
   const icon = li.querySelector('.engine');
   const named = ENGINE_NAME[drives] ?? 'Engine unknown';
@@ -512,6 +550,12 @@ function fill(li, w, now) {
   if (li.dataset.hex === selected) facts(li.querySelector('.facts'), details(w, ac, now));
   set('flight', w.flight || w.hex);
   set('type', w.desc || w.t || '');
+  if (now == null) {
+    for (const name of ['when', 'lasts', 'sure']) set(name, '—');
+    set('doing', CLASS_NAME[w.category] ?? '');
+    set('loud', '');
+    return;
+  }
   set('loud', loudness(w));
   li.querySelector('.meter').style.setProperty('--lit', Math.min(8, Math.max(1, Math.ceil(w.margin / 3))));
   const kind = CLASS_NAME[w.category];
@@ -533,16 +577,51 @@ function fill(li, w, now) {
   }
   const lead = w.start - now;
   const confidence = w.lost || w.rough || w.phase === 'lined up on' ? 'low' : lead < 60_000 ? 'high' : lead < 180_000 ? 'medium' : 'low';
-  set('when', w.notHeard ? 'Not heard' : lead <= 0 ? 'Now' : mmss(lead));
-  set('lasts', lead <= 0 ? `${mmss(w.end - now)} left` : `for ${mmss(w.end - w.start)}`);
+  set('when', w.notHeard ? 'Not heard' : lead <= 0 ? 'Now' : mmss(lead, Math.ceil));
+  set('lasts', lead <= 0 ? `${mmss(w.end - now, Math.ceil)} left` : `for ${mmss(w.end - w.start)}`);
   set('doing', [kind, w.phase && `${w.phase} runway ${w.runway}`, where(w), w.lost && `contact lost ${mmss(now - w.seenAt)} ago`].filter(Boolean).join(', '));
   set('sure', `${w.lost ? 'estimate, ' : ''}${confidence} confidence`);
 }
 
+// The next change can fall between two ticks. Use the first whole millisecond that meets each
+// condition in status(): at a start or end, strictly inside a minute, strictly past the trust limit.
+// The alarm only asks for another look. It cannot announce anything on its own.
+let alarm;
+function schedule(now) {
+  clearTimeout(alarm);
+  if (!shown.state) return;
+  let at = Math.floor(lastData + staleAfter(every)) + 1;
+  const consider = (time) => {
+    if (time > now && time < at) at = time;
+  };
+  for (const w of windows) {
+    consider(Math.floor(w.start - SOON_MS) + 1);
+    consider(Math.ceil(w.start));
+    consider(Math.ceil(w.end));
+  }
+  // Count whole seconds back from the target, so another redraw cannot round to zero before it.
+  if (shown.until > now) {
+    const left = Math.ceil(shown.until) - now;
+    consider(now + (left % 1000 || 1000));
+  }
+  if (audibility?.hexes.length) consider(Math.floor(audibility.at + MIC_FRESH_MS) + 1);
+  alarm = setTimeout(render, Math.max(0, at - Date.now()));
+}
+
+let ticked = stamp();
 function render() {
   if (redo) return; // what there is to show is for the setting before: work() is about to run, and draws
-  if (weather && !freshWeather(weather, Date.now())) clearWeather();
   if (!site) return;
+  // Check both clocks on every redraw, including a return from sleep before the next tick.
+  const clock = stamp();
+  const reset = setBack(ticked, clock);
+  ticked = clock;
+  if (reset) {
+    forget();
+    pace = pacer();
+    poll();
+  }
+  if (weather && !freshWeather(weather, Date.now())) clearWeather();
   // What it last knew must not greet whoever comes back, nor an error it is past waiting for.
   if (paused() !== resting) {
     resting = !resting;
@@ -553,6 +632,7 @@ function render() {
   const now = Date.now();
   const audible = notHeard(windows, audibility, now);
   shown = steady(status(audible, now, lastData, staleAfter(every)), now, shown, lastData);
+  schedule(now);
   const { state, until, current, next, checking, early, unsure, notHeard: quiet } = shown;
   const said = { state, until: until ?? null, checking: !!checking, early: !!early, unsure: unsure?.hex ?? null, notHeard: quiet?.hex ?? null };
   if (JSON.stringify(said) !== told) {
@@ -568,9 +648,12 @@ function render() {
   const failure = retry + (retry ? feedError.replace(' Retrying automatically.', '') : feedError);
   if (feedError) put($('feed'), failure);
   if (!state) {
+    const restore = keepPlace(document.activeElement.closest('.traffic li'));
+    for (const [li, { w, ac }] of listed) fill(li, w, ac, null);
     const waiting = !lastData && !feedError;
     // The request can work while the feed itself has fallen behind: that is not this device's fault.
     const why = feedError ? failure : 'The feed is running behind.';
+    put($('none'), '—');
     show(
       '',
       waiting ? 'Waiting' : 'No data',
@@ -579,6 +662,7 @@ function render() {
       waiting ? 'for flight data' : "Don't rely on this page",
       waiting ? '' : `${lastData ? `Last data ${mmss(now - lastData)} ago. ` : ''}${why}`,
     );
+    restore?.();
     return;
   }
 
@@ -601,16 +685,17 @@ function render() {
   const rolling = taxi ? [] : takeoffs();
   // The airport comes last and the time early, so that a narrow screen cuts the name, not the meaning.
   const from = [...new Set(rolling.map((r) => r.airport))].slice(0, 2); // the soonest heard
-  const fast = rolling.length ? `Heard ${mmss(rolling[0].leadS * 1000)} into a takeoff. ` : '';
+  const fast = rolling.length ? `Audible ${mmss(rolling[0].leadS * 1000)} into a takeoff. ` : '';
   // A quiet sky is asked about once a minute (cadence.js): a takeoff, or anything else new, can show
   // that much later, so a clear spell says so.
   const checked = every > 10 ? ` Checked every ${mmss(every * 1000)}.` : '';
 
+  const count = until == null ? '' : mmss(until - now, Math.ceil);
   if (checking) {
-    show('hold', 'Hold', early ? mmss(until - now) : '', 'checking it is quiet', `${mayDepart}${label(current.first)}${doing(current.first)}.`);
+    show('hold', 'Hold', early ? count : '', 'checking it is quiet', `${mayDepart}${label(current.first)}${doing(current.first)}.`);
   } else if (hold) {
     const after = next ? `Then ${mmss(next.start - until)} of quiet.` : 'Nothing predicted after it.';
-    show('hold', 'Hold', mmss(until - now), 'until it is quiet', `${mayDepart}${label(current.first)}${doing(current.first)}. ${after}`);
+    show('hold', 'Hold', count, 'until it is quiet', `${mayDepart}${label(current.first)}${doing(current.first)}. ${after}`);
   } else if (unsure) {
     // The feed lost an aircraft that was still due to be heard, too long ago to predict from. That is
     // neither a hold nor clear, and there is nothing to count down to.
@@ -618,12 +703,12 @@ function render() {
     show('soon', 'Heads up', '', 'an aircraft may still be audible', `${mayDepart}Listen before you roll: lost contact with ${label(unsure)} ${mmss(now - unsure.seenAt)} ago. ${then}`);
   } else if (quiet) {
     // Only this helicopter is downgraded: the next aircraft's countdown and a possible takeoff still say.
-    show('soon', 'Heads up', next ? mmss(until - now) : '', next ? 'until an aircraft is audible' : 'not heard', `${mayDepart}${label(quiet)}: not heard.${next ? ` Next: ${about(next)}` : ''}`);
+    show('soon', 'Heads up', count, next ? 'until an aircraft is audible' : 'not heard', `${mayDepart}${label(quiet)}: not heard.${next ? ` Next: ${about(next)}` : ''}`);
   } else if (state === 'soon') {
-    show('soon', 'Heads up', mmss(until - now), 'until an aircraft is audible', `${mayDepart}${about(next)}`);
+    show('soon', 'Heads up', count, 'until an aircraft is audible', `${mayDepart}${about(next)}`);
   } else if (next) {
     const more = taxi ? 'or less: one may take off' : fast ? `or less: takeoffs at ${from.join(' and ')}` : 'until the next aircraft';
-    show('clear', 'Clear', mmss(until - now), more, `${mayDepart}${fast}Next: ${about(next)}${checked}`, !!(taxi || fast));
+    show('clear', 'Clear', count, more, `${mayDepart}${fast}Next: ${about(next)}${checked}`, !!(taxi || fast));
   } else if (taxi) {
     // No countdown: nobody can say how long it stays quiet with an aircraft about to depart.
     show('clear', 'Clear', '', 'for now: one may take off', `${taxi}.${checked}`);
@@ -664,13 +749,20 @@ function render() {
   }
 
   // A row that changes place or list can lose keyboard focus: put it back on the same aircraft.
-  const focused = document.activeElement.closest('.traffic li')?.dataset.hex;
-  listedAt = now;
+  const focused = document.activeElement.closest('.traffic li');
+  const restore = keepPlace(focused);
+  // Start times that are already past are tied for the list only. Keep the previous order for them.
+  const rank = new Map([...$('upcoming').children].map((li, i) => [li.dataset.hex, i]));
+  live.sort((a, b) => a.start <= now && b.start <= now
+    ? (rank.get(a.hex) ?? rank.size) - (rank.get(b.hex) ?? rank.size)
+    : a.start - b.start);
+  listed.clear();
   list($('upcoming'), live, now);
   list($('ground'), taxiing, now);
-  if (focused && !document.activeElement.closest('.traffic li')) document.querySelector(`.traffic li[data-hex="${focused}"] button`)?.focus();
+  if (focused && !document.activeElement.closest('.traffic li')) document.querySelector(`.traffic li[data-hex="${focused.dataset.hex}"] button`)?.focus({ preventScroll: true });
   put($('none'), fast || taxi || !site.runways ? 'None predicted.' : `None in the next ${HORIZON_S / 60} minutes.`);
   $('none').hidden = live.length > 0;
+  restore?.();
 }
 
 form.addEventListener('input', (e) => {
@@ -718,21 +810,15 @@ document.addEventListener('hfs:audibility', (e) => {
 // How late the feed has been running here. Taken up at the next poll, which works the windows out again.
 document.addEventListener('hfs:timing', (e) => (timing = { offsets: e.detail.offsets ?? {}, lag: e.detail.lag ?? null }));
 // Both lists: an aircraft that will be heard, or one that is taxiing.
-document.querySelector('.traffic').addEventListener('click', (e) => {
+traffic.addEventListener('click', (e) => {
   const hex = e.target.closest('button')?.closest('li')?.dataset.hex; // the row itself, not its details
   if (hex) send('hfs:select', { hex: hex === selected ? null : hex });
 });
 document.addEventListener('hfs:select', (e) => {
   selected = e.detail.hex;
-  const box = document.querySelector('.traffic');
-  box.querySelectorAll('li').forEach(pick);
   render(); // fills in the details of the row just opened
-  // While the data is stale render() stops short of the list, so fill the row from what it last showed.
-  const li = box.querySelector(`li[data-hex="${selected}"]`);
-  const w = [...windows, ...taxiing].find((x) => x.hex === selected);
-  if (li && w && listedAt) fill(li, w, listedAt);
   // Beside the map the list scrolls inside its own box, so bring an aircraft picked on the map into view.
-  if (box.scrollHeight > box.clientHeight) box.querySelector('.selected')?.scrollIntoView({ block: 'nearest' });
+  if (traffic.scrollHeight > traffic.clientHeight) traffic.querySelector('.selected')?.scrollIntoView({ block: 'nearest' });
 });
 form.addEventListener('change', save);
 // Look up what is in the field and start watching it. `mine`: the field holds this device's location,
@@ -908,15 +994,4 @@ if (!useCrew && site) {
   poll();
 }
 setInterval(poll, 5000);
-let ticked = stamp();
-setInterval(() => {
-  const now = stamp();
-  // Times from before the device's clock was set back would keep old data looking new: none is kept.
-  if (site && setBack(ticked, now)) {
-    forget();
-    pace = pacer();
-    poll();
-  }
-  ticked = now;
-  render();
-}, 1000);
+setInterval(render, 1000);

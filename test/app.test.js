@@ -4,6 +4,224 @@ import { open, saved, sky, jet } from './fixtures/page.mjs';
 
 // What the page says over time, from app.js itself on a page with nothing real in it (fixtures/page.mjs).
 
+test('an empty list no longer promises eight quiet minutes on old data', async (t) => {
+  const page = await open(t, { saved: saved(), answer: () => sky() });
+  assert.match(page.$('none').textContent, /8 minutes/);
+  page.setClock(21_000);
+  await page.tick(1);
+  assert.equal(page.said().word, 'No data');
+  assert.equal(page.$('none').textContent, '—');
+});
+
+test('No data keeps the aircraft and open details without old times or confidence, until a fresh answer', async (t) => {
+  let answer = () => sky([jet(8)]);
+  const page = await open(t, { saved: saved(), answer: () => answer() });
+  const row = page.$('upcoming').children[0];
+  const value = (name) => row.querySelector('.' + name).textContent;
+  const facts = () => Object.fromEntries(row.querySelector('.facts').children.map((d) => [d.firstChild.textContent, d.lastChild.textContent]));
+  const select = (hex) => page.send('hfs:select', { hex });
+  await select(row.dataset.hex);
+  assert.match(value('sure'), /confidence/);
+  answer = () => sky();
+  await page.tick(5);
+  assert.match(value('doing'), /contact lost .* ago/);
+  answer = () => new Promise(() => {});
+  await page.tick(21);
+  assert.equal(page.said().word, 'No data');
+  assert.equal(page.$('upcoming').children[0], row);
+  assert.equal(value('flight'), 'TST1');
+  assert.equal(row.firstElementChild.getAttribute('aria-expanded'), 'true');
+  assert.deepEqual(['when', 'lasts', 'sure'].map(value), ['—', '—', '—']);
+  assert.doesNotMatch(value('doing'), /ago/);
+  assert.equal(facts().Audible, '—');
+  assert.equal(facts()['Contact lost'], '—');
+  assert.equal(facts()['From set'], '—');
+  await select(null);
+  await select(row.dataset.hex);
+  assert.equal(facts().Audible, '—');
+  answer = () => sky([jet(8)]);
+  await page.tick(4);
+  assert.match(value('sure'), /confidence/);
+  assert.match(facts().Audible, / to /);
+});
+
+const pair = (a, b) => [jet(a), jet(b, { hex: 'bbb222', flight: 'TST2' })];
+
+test('aircraft already audible keep their order, but the next ones follow their start times', async (t) => {
+  let planes = pair(0, 1);
+  const page = await open(t, { saved: saved(), answer: () => sky(planes) });
+  const order = () => page.$('upcoming').children.map((r) => r.dataset.hex);
+  assert.deepEqual(order(), ['aaa111', 'bbb222']);
+  planes = pair(1, 0);
+  await page.tick(5);
+  assert.deepEqual(order(), ['aaa111', 'bbb222']);
+  planes = pair(12, 10);
+  await page.tick(5);
+  assert.deepEqual(order(), ['bbb222', 'aaa111']);
+});
+
+for (const openRow of [true, false]) {
+  test(`the ${openRow ? 'open' : 'focused'} aircraft stays in view when it becomes first`, async (t) => {
+    let planes = pair(8, 10);
+    const page = await open(t, { saved: saved(), answer: () => sky(planes) });
+    const box = page.$('.traffic');
+    const list = page.$('upcoming');
+    const row = list.children[1];
+    if (openRow) await page.send('hfs:select', { hex: row.dataset.hex });
+    else page.doc.activeElement.closest = () => row;
+    Object.assign(box, { scrollHeight: 650, clientHeight: 320, scrollTop: 95 });
+    box.getBoundingClientRect = () => ({ top: 0, bottom: 320 });
+    row.getBoundingClientRect = () => ({ top: 40 + list.children.indexOf(row) * 95 - box.scrollTop, bottom: 135 });
+    planes = pair(10, 8);
+    await page.tick(5);
+    assert.equal(list.children[0], row);
+    assert.equal(row.getBoundingClientRect().top, 40);
+  });
+}
+
+test('the timeline stays put below a changing list unless the page is scrolling', async (t) => {
+  let planes = [jet(8)];
+  const page = await open(t, { saved: saved(), answer: () => sky(planes) });
+  const root = page.doc.scrollingElement;
+  Object.assign(root, { scrollTop: 900, clientHeight: 844 });
+  const top = () => 883 + 117 * page.$('upcoming').children.length - root.scrollTop;
+  page.$('listen').getBoundingClientRect = () => ({ top: top() });
+  planes = pair(8, 10);
+  await page.tick(5);
+  assert.equal(top(), 100);
+  const update = page.events.findLast(([name]) => name === 'update')[1];
+  page.win.dispatchEvent(new Event('scroll'));
+  update.windows.pop();
+  await page.send('hfs:audibility', null);
+  assert.equal(root.scrollTop, 1017, 'leave the scroll alone');
+});
+
+// Keep one prediction on the page. Later requests have no answer yet.
+function once(t, planes, more) {
+  let first = true;
+  return open(t, { saved: saved(), answer: () => {
+    if (!first) return new Promise(() => {});
+    first = false;
+    return sky(planes, more);
+  } });
+}
+
+const latest = (page, name) => page.events.findLast(([kind]) => kind === name)[1];
+
+function checkState(page, state, word) {
+  assert.equal(page.said().state, state);
+  assert.equal(page.said().word, word);
+  assert.equal(page.$('bar').className, state);
+  assert.equal(page.$('bar').querySelector('.word').textContent, word);
+  assert.ok(page.said().title.startsWith(word));
+  assert.equal(latest(page, 'status').state, state);
+}
+
+test('Heads up starts the first millisecond the next flight is less than a minute away', async (t) => {
+  const page = await once(t, [jet(10)]);
+  const at = Math.floor(latest(page, 'status').until - 60_000) + 1;
+  await page.advance(at - page.now() - 1);
+  checkState(page, 'clear', 'Clear');
+  await page.advance(1);
+  checkState(page, 'soon', 'Heads up');
+});
+
+test('Hold and Now start together at the predicted arrival, even in a hidden tab', async (t) => {
+  const page = await once(t, [jet(3)]);
+  const when = () => page.$('upcoming').children[0].querySelector('.when').textContent;
+  const start = Math.ceil(latest(page, 'status').until);
+  await page.show(false);
+  await page.advance(start - page.now() - 1);
+  checkState(page, 'soon', 'Heads up');
+  assert.notEqual(when(), 'Now');
+  await page.advance(1);
+  checkState(page, 'hold', 'Hold');
+  assert.equal(when(), 'Now');
+});
+
+test('the hold goes into checking at its end and stays until confirmation runs out', async (t) => {
+  const page = await once(t, [jet(-4)], { every: 60 });
+  const end = Math.ceil(latest(page, 'status').until);
+  await page.advance(end - page.now() - 1);
+  checkState(page, 'hold', 'Hold');
+  assert.equal(page.said().what, 'until it is quiet');
+  await page.advance(1);
+  checkState(page, 'hold', 'Hold');
+  assert.equal(page.said().what, 'checking it is quiet');
+  assert.equal(page.$('upcoming').children.length, 0);
+  await page.advance(19_999);
+  checkState(page, 'hold', 'Hold');
+  await page.advance(1);
+  checkState(page, 'clear', 'Clear');
+});
+
+for (const every of [10, 30, 60]) {
+  test(`No data as soon as an answer kept for ${every} s is too old`, async (t) => {
+    const page = await once(t, [], { every, age: every === 10 ? 0 : 1.4567 });
+    const { dataAt, staleMs } = latest(page, 'update');
+    await page.advance(Math.floor(dataAt + staleMs) - page.now());
+    checkState(page, 'clear', 'Clear');
+    await page.advance(1);
+    checkState(page, '', 'No data');
+  });
+}
+
+test('a clock set back while hidden cannot revive a Clear on return', async (t) => {
+  const page = await once(t, [jet(10)]);
+  await page.show(false);
+  await page.advance(700);
+  page.setClock(-60_000);
+  await page.show(true);
+  checkState(page, '', 'Waiting');
+  await page.advance(50);
+  assert.equal(latest(page, 'update').dataAt, 0);
+});
+
+test('a warning due while asleep gives way to No data on waking', async (t) => {
+  const page = await once(t, [jet(10)]);
+  await page.advance(700);
+  page.setClock(90_000);
+  await page.advance(50);
+  checkState(page, '', 'No data');
+});
+
+for (const km of [3, -4]) {
+  test(`the ${km > 0 ? 'Heads up' : 'Hold'} countdown changes on whole seconds from its target, even across other redraws`, async (t) => {
+    const page = await once(t, [jet(km)]);
+    const { until } = latest(page, 'status');
+    const end = Math.ceil(until);
+    const row = page.$('upcoming').children[0];
+    const check = (s) => {
+      const count = `0:${String(s).padStart(2, '0')}`;
+      const { word, title, bar } = page.said();
+      assert.deepEqual([page.said().count, bar, title], [count, count, `${word} ${count}`]);
+      assert.equal(km > 0 ? row.querySelector('.when').textContent : row.querySelector('.lasts').textContent, km > 0 ? count : count + ' left');
+    };
+    for (let s = Math.ceil((end - page.now()) / 1000); s > 0; s--) {
+      check(s);
+      await page.advance(end - (s - 1) * 1000 - page.now() - 1);
+      await page.send('hfs:audibility', null);
+      check(s);
+      await page.advance(1);
+    }
+    assert.equal(page.said().what, km > 0 ? 'until it is quiet' : 'checking it is quiet');
+  });
+}
+
+test('a later prediction changes the countdown immediately and replaces the old deadline', async (t) => {
+  let km = 3;
+  const page = await open(t, { saved: saved(), answer: () => sky([jet(km)]) });
+  const old = Math.ceil(latest(page, 'status').until);
+  km = 4;
+  await page.advance(4999);
+  assert.equal(page.said().count, '0:02');
+  await page.advance(1);
+  assert.equal(page.said().count, '0:14');
+  await page.advance(old - page.now());
+  assert.equal(page.said().word, 'Heads up');
+  assert.equal(page.said().count, '0:12');
+});
+
 // A public server's answers: one kept for 10 s, and its age and what is left of it as each request comes.
 const cached = (rows, every = 10) => {
   let hit = null;
@@ -220,6 +438,7 @@ test('while the runways are not known every Clear says so, and they are asked fo
   await page.tick(1);
   assert.equal(lookups().length, 4);
   assert.match(page.said().what, /^until a takeoff at KTST$/);
+  assert.match(page.said().then, /^Audible \d+:\d\d into a takeoff\.$/);
   assert.deepEqual(page.events.findLast(([name]) => name === 'update')[1].taxiing, [], 'one on the ground may have landed unseen: as on a first poll');
   assert.ok(page.events.every(([name, d]) => name !== 'status' || d.state), 'and the data on show is not dropped for it');
   assert.deepEqual(JSON.parse(page.store.get('hfs')).site.runways, [RUNWAY]);
