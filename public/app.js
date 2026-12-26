@@ -610,6 +610,7 @@ function schedule(now, shown) {
     consider(Math.ceil(w.start));
     consider(Math.ceil(w.end));
   }
+  if (shown.settle) consider(Math.ceil(shown.settle));
   // Count whole seconds back from the target, so another redraw cannot round to zero before it.
   if (shown.until > now) {
     const left = Math.ceil(shown.until) - now;

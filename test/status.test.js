@@ -126,6 +126,17 @@ test('a check that has begun is waited out, though the hold comes back for a mom
   assert.equal(run((s) => (s < 2 || s >= 6 ? [win('a', -30, 20)] : [])), 20); // long over by then
 });
 
+test('a hold back for a moment near its end still waits for the flight data the check was waiting for', () => {
+  // Due to end at 5 s, it stops at 3 s, is back at 4 s with its end now at 4.5 s, and the data then reaches 4.8 s.
+  let shown = null;
+  const at = (s, windows, data) => (shown = steady(status(windows, NOW + s * 1000, NOW + data * 1000), NOW + s * 1000, shown, NOW + data * 1000)).state;
+  assert.equal(at(0, [win('a', -30, 5)], 0), 'hold');
+  assert.equal(at(3, [], 0), 'hold');
+  assert.equal(at(4, [win('a', -30, 4.5)], 0), 'hold');
+  assert.equal(at(8, [], 4.8), 'hold');
+  assert.equal(at(9, [], 5), 'clear');
+});
+
 test('an aircraft the page lost track of before it had passed is neither a hold nor clear', () => {
   const lost = { ...win('lost', -100, 60), unsure: true, lost: true };
   const got = status([lost], NOW, NOW);
