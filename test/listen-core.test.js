@@ -801,14 +801,19 @@ test('a clap only restarts the quiet, lasting clipping is heard for the whole wi
 });
 
 // A helicopter that is due throughout, and a room, in blocks of a tenth of a second: when it is loud, clips,
-// is muted, gives silence, has blocks missing, or has them held up until the end of `late`. Returns the
-// blocks at which the page may say that nothing is heard.
-function hovering(blocks, { loud = [0, 0], clips = [], muted = [0, 0], silent = [0, 0], missing = [], late = [0, 0] }) {
+// is muted, gives silence, has blocks missing, or has them held up until the end of
+// `late`. `due` gives when it is predicted to be heard, as each flight update has it. Returns the blocks at
+// which the page may say that nothing is heard.
+function hovering(blocks, { loud = [0, 0], clips = [], muted = [0, 0], silent = [0, 0], missing = [], late = [0, 0], due = () => [START, START + 180_000] }) {
   let now = START;
   let evidence = null;
   const core = createCore({ load: () => null, save() {}, clock: () => now, send: (name, detail) => { if (name === 'hfs:audibility') evidence = detail; } });
-  const windows = [{ hex: 'rotor1', category: 'A7', start: START, end: START + 180_000 }];
-  const poll = () => core.update({ at: now, dataAt: now, env: 'outdoors', site: A, floor: 60, learned: null, trim: {}, tracks: [], windows });
+  let windows;
+  const poll = () => {
+    const [start, end] = due((now - START) / 100);
+    windows = [{ hex: 'rotor1', category: 'A7', start, end }];
+    core.update({ at: now, dataAt: now, env: 'outdoors', site: A, floor: 60, learned: null, trim: {}, tracks: [], windows });
+  };
   poll();
   core.begin('mic', RATE);
   const [room, fan] = [createSynth({ sampleRate: RATE, background: 40 }), createSynth({ sampleRate: RATE, background: 60 })];
@@ -824,7 +829,7 @@ function hovering(blocks, { loud = [0, 0], clips = [], muted = [0, 0], silent = 
     now += 100;
     if (!missing.some(([from, to]) => b >= from && b < to)) waiting.push([pcm, now, clip]);
     if (!(b >= late[0] && b < late[1])) for (const block of waiting.splice(0)) core.hear(...block);
-    if (b % 50 === 49) poll();
+    if (b % 50 === 4) poll();
     if (notHeard(windows, evidence, now)[0].notHeard) hushed.push(b);
   }
   return hushed;
@@ -844,6 +849,20 @@ test('the hold is back on the reading that hears a noise, not on the next', () =
   const hushed = hovering(700, { loud: [557, 700], clips: [278] });
   assert.equal(hushed.includes(600), true);
   assert.equal(hushed.some((b) => b >= 612), false);
+});
+
+test('what was heard goes on when the helicopter is due again before the next reading', () => {
+  // At 55.5 s, between two readings, its window moves to one that starts just after the old one ended.
+  const due = (b) => (b < 555 ? [START, START + 55_400] : [START + 55_900, START + 180_000]);
+  assert.deepEqual(hovering(1000, { loud: [400, 510], due }).filter((b) => b > 461), []);
+});
+
+test('quiet is taken back as soon as sound comes again after a gap', () => {
+  assert.deepEqual(hovering(520, { missing: [[455, 467]] }).filter((b) => b >= 467), []);
+});
+
+test('a second of noise that clips as it starts is no more than one that does not', () => {
+  for (const clips of [[], [400]]) assert.equal(hovering(1000, { loud: [400, 415], clips }).includes(999), true);
 });
 
 test('a clip hides no interruption: quiet is counted again after it', () => {
