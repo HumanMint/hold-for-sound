@@ -79,6 +79,23 @@ for (const openRow of [true, false]) {
   });
 }
 
+test('on a phone the page keeps the open aircraft in place when a row above goes away', async (t) => {
+  const page = await once(t, pair(8, 10));
+  t.mock.method(globalThis, 'matchMedia', () => ({ matches: false }));
+  const root = page.doc.scrollingElement;
+  const list = page.$('upcoming');
+  const row = list.children[1];
+  await page.send('hfs:select', { hex: row.dataset.hex });
+  Object.assign(root, { scrollTop: 910, clientHeight: 740 });
+  page.$('listen').getBoundingClientRect = () => ({ top: 890 });
+  page.$('.traffic').getBoundingClientRect = () => ({ top: -10, bottom: 880 });
+  row.getBoundingClientRect = () => ({ top: 900 + list.children.indexOf(row) * 95 - root.scrollTop, bottom: 700 });
+  latest(page, 'update').windows.shift();
+  await page.tick(1);
+  assert.equal(list.children[0], row);
+  assert.equal(row.getBoundingClientRect().top, 85);
+});
+
 test('the timeline stays put below a changing list unless the page is scrolling', async (t) => {
   let planes = [jet(8)];
   const page = await open(t, { saved: saved(), answer: () => sky(planes) });
