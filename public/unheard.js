@@ -5,7 +5,7 @@ export const MIC_FRESH_MS = 2000;
 
 export function unheard(known, windows, now, sample) {
   const s = sample?.status;
-  if (sample?.demo || sample?.stale || !s?.ready || !s.signal || !Number.isFinite(s.rise) || now < s.at || now - s.at > MIC_FRESH_MS) {
+  if (sample?.demo || sample?.stale || !s?.ready || !s.signal || s.clipping || !Number.isFinite(s.rise) || now < s.at || now - s.at > MIC_FRESH_MS) {
     known.clear();
     return [];
   }
