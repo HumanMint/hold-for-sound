@@ -2,10 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { predict } from '../public/predict.js';
-import { BINS, FMIN, FMAX } from '../public/hear.js';
+import { createEar, BINS, FMIN, FMAX } from '../public/hear.js';
 import { tune } from '../public/tune.js';
 import { morph, easeOut } from '../public/map-geo.js';
-import { labelSpace, layout, LOW, HIGH, curve, UNCHANGED, overOf, heardOver, levelY, pitchY, shade, rowBins, ticks, createForecast, levelAt, runs, audible, held, series, place, untrimmed, createClock, say, PROBLEMS, explain, recap, notable, siteKey, file, restore, SCALE, sameTuning, fittedLines, fitLabel, triedLines } from '../public/listen-view.js';
+import { levelLines, labelSpace, layout, LOW, HIGH, curve, UNCHANGED, overOf, heardOver, levelY, pitchY, shade, rowBins, ticks, createForecast, levelAt, runs, audible, held, series, place, untrimmed, createClock, say, PROBLEMS, explain, recap, notable, siteKey, file, restore, SCALE, sameTuning, fittedLines, fitLabel, triedLines } from '../public/listen-view.js';
 
 // The parts of the listening panel that need no page. What the canvas looks like is checked by eye.
 
@@ -264,6 +264,21 @@ test('the stretches predicted audible are the ones the banner counts down to', (
   const swell = { pts: [10, 12, 30, 52, 60, 41, 20, 11, 10].map((db, i) => ({ at: START + i * 2000, db })) };
   assert.deepEqual(runs(swell, START, START + 60_000, 35).map((run) => run.map((p) => p.db)), [[30, 52, 60, 41, 20]]);
   assert.deepEqual(runs(swell, START, START + 60_000, 70), []);
+});
+
+test('readings give A-weighted input, background and rise to a tenth of a decibel', () => {
+  const ear = createEar({ sampleRate: 48000 });
+  const none = ['Input (A-weighted dBFS) —', 'Background (A-weighted dBFS) —', 'Rise (dB) —'];
+  assert.deepEqual(levelLines(ear.status()), none);
+  const tone = Float32Array.from({ length: 48000 }, (_, i) => 0.1 * Math.sin(2 * Math.PI * i / 48));
+  for (let s = 1; s <= 25; s++) ear.push(tone, START + s * 1000);
+  // A 1 kHz sine at a tenth of full scale has a mean square of 0.005, or −23.0 dBFS.
+  assert.deepEqual(levelLines(ear.status()), ['Input (A-weighted dBFS) −23.0', 'Background (A-weighted dBFS) −23.0', 'Rise (dB) 0.0']);
+  const louder = tone.map((v) => 2 * v);
+  for (let s = 26; s <= 33; s++) ear.push(louder, START + s * 1000);
+  assert.deepEqual(levelLines(ear.status()), ['Input (A-weighted dBFS) −17.0', 'Background (A-weighted dBFS) −23.0', 'Rise (dB) +6.0']);
+  assert.deepEqual(levelLines({ ...ear.status(), signal: false }), none);
+  assert.deepEqual(levelLines({ ...ear.status(), clipping: true }), none);
 });
 
 test('timeline labels stay whole and clear of other words and visible peaks', () => {

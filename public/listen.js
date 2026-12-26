@@ -17,7 +17,7 @@
 import { BINS } from './hear.js';
 import { createCore } from './listen-core.js';
 import { easeOut, morph } from './map-geo.js';
-import { labelSpace, layout, LOW, curve, UNCHANGED, heardOver, levelY, pitchY, shade, rowBins, ticks, levelAt, runs, held, series, place, untrimmed, createClock, say, PROBLEMS, explain, recap, fittedLines, fitLabel, triedLines } from './listen-view.js';
+import { levelLines, labelSpace, layout, LOW, curve, UNCHANGED, heardOver, levelY, pitchY, shade, rowBins, ticks, levelAt, runs, held, series, place, untrimmed, createClock, say, PROBLEMS, explain, recap, fittedLines, fitLabel, triedLines } from './listen-view.js';
 
 const box = document.getElementById('listen');
 const put = (el, text) => {
@@ -269,7 +269,8 @@ function build() {
 function show() {
   if (!ui) return;
   const { source, feed } = core;
-  const [head, body] = problem ? PROBLEMS[problem] : source ? say({ status: core.ear.status(), name, stale: core.stale() }) : ['', ''];
+  const status = core.ear?.status();
+  const [head, body] = problem ? PROBLEMS[problem] : source ? say({ status, name, stale: core.stale() }) : ['', ''];
   put(ui.head, head);
   put(ui.body, body);
   ui.say.hidden = !head;
@@ -282,8 +283,9 @@ function show() {
   ui.demo.hidden = source === 'mic';
   // Until a floor is learned, what the microphone measures cannot be placed against the warning level.
   put(ui.heardAs, feed.learned == null ? 'Heard loudness, over background' : 'Heard loudness');
-  // Which expected aircraft the engine tried against the sound, and what it made of each.
-  const lines = source && !problem && !core.stale() ? triedLines(core.ear.status(), name) : [];
+  // The microphone still measures levels when there are no fresh tracks to try.
+  const lines = source ? levelLines(problem ? null : status) : [];
+  if (source && !problem && !core.stale()) lines.push(...triedLines(status, name));
   ui.tried.hidden = !source;
   while (ui.readings.children.length > lines.length) ui.readings.lastChild.remove();
   while (ui.readings.children.length < lines.length) ui.readings.append(document.createElement('li'));
