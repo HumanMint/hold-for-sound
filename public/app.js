@@ -41,7 +41,7 @@ let anew = true; // the next work() is a first look: nothing is known of what th
 let feedError = ''; // the error from the last poll, or '' if it worked
 let pace = pacer(); // when to ask for flight data again, and when the server said it may come back (feed.js)
 let holding = false;
-let shown = null; // the status on the banner, as status.js returned it
+let trusted = null; // the last status on fresh data: an outage cannot confirm the end of a hold
 const warned = new Map(); // hex -> epoch ms of its last heads-up
 let taxiing = []; // aircraft on the ground that would be audible if they took off
 const arrivingAt = new Map(); // hex -> epoch ms last seen on final approach
@@ -396,7 +396,7 @@ function rework() {
 // Nothing known of the sky any more, as on a page just opened: the next answer starts afresh.
 function forget() {
   newest = ++turns; // whatever is still on its way was asked for before this
-  held = weather = shown = null;
+  held = weather = trusted = null;
   lastData = every = 0;
   listed.clear();
   holding = false;
@@ -587,7 +587,7 @@ function fill(li, w, ac, now) {
 // condition in status(): at a start or end, strictly inside a minute, strictly past the trust limit.
 // The alarm only asks for another look. It cannot announce anything on its own.
 let alarm;
-function schedule(now) {
+function schedule(now, shown) {
   clearTimeout(alarm);
   if (!shown.state) return;
   let at = Math.floor(lastData + staleAfter(every)) + 1;
@@ -631,8 +631,9 @@ function render() {
   placeBar();
   const now = Date.now();
   const audible = notHeard(windows, audibility, now);
-  shown = steady(status(audible, now, lastData, staleAfter(every)), now, shown, lastData);
-  schedule(now);
+  const shown = steady(status(audible, now, lastData, staleAfter(every)), now, trusted, lastData);
+  if (shown.state) trusted = shown;
+  schedule(now, shown);
   const { state, until, current, next, checking, early, unsure, notHeard: quiet } = shown;
   const said = { state, until: until ?? null, checking: !!checking, early: !!early, unsure: unsure?.hex ?? null, notHeard: quiet?.hex ?? null };
   if (JSON.stringify(said) !== told) {
