@@ -244,6 +244,31 @@ test('a small clock correction after a sleep cannot bring back a Clear', async (
   checkState(page, '', 'No data');
 });
 
+test('a clap cannot end a hold sooner than the quiet it interrupted would have', async (t) => {
+  // A helicopter flies away. It is not heard from `quiet` seconds in by the plain rule, and from `later` by both.
+  // Returns when the hold ends.
+  const over = async (name, quiet, later) => {
+    let s = 0;
+    await t.test(name, async (t) => {
+      const page = await open(t, {
+        saved: saved(),
+        answer: () => sky([jet(-2.05 - 0.041 * s, { t: 'R44', category: 'A7', alt_baro: 1000, gs: 80 })]),
+      });
+      while (page.said().word === 'Hold') {
+        s++;
+        await page.advance(1000);
+        const list = (from) => (s >= from ? ['aaa111'] : []);
+        await page.send('hfs:audibility', { at: page.now(), hexes: list(later), plain: list(quiet) });
+      }
+    });
+    return s;
+  };
+  const end = await over('no microphone', Infinity, Infinity);
+  const quiet = await over('quiet', end - 6, end - 6);
+  assert.ok(end > 10 && quiet > end, `${end} ${quiet}`);
+  assert.equal(await over('quiet, and a clap', end - 6, Infinity), quiet);
+});
+
 test('a small clock correction after a sleep cannot keep a Clear past its time', async (t) => {
   const page = await once(t, []);
   await page.advance(9000);

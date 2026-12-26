@@ -41,7 +41,7 @@ let anew = true; // the next work() is a first look: nothing is known of what th
 let feedError = ''; // the error from the last poll, or '' if it worked
 let pace = pacer(); // when to ask for flight data again, and when the server said it may come back (feed.js)
 let holding = false;
-let trusted = null; // the last status on fresh data: an outage cannot confirm the end of a hold
+let trusted = null; // the last status on fresh data, and the two it came `by` (render()): an outage cannot confirm the end of a hold
 const warned = new Map(); // hex -> epoch ms of its last heads-up
 let taxiing = []; // aircraft on the ground that would be audible if they took off
 const arrivingAt = new Map(); // hex -> epoch ms last seen on final approach
@@ -104,8 +104,8 @@ document.addEventListener('hfs:share', (e) => {
 //               said, for the rest (null for nothing yet). work() below widens each audible window by
 //               it (widen.js), to at most LATE_S: earlier starts when the sound came early, later ends
 //               when it came late, never the other way, and never a `lost` one. Not saved.
-//   hfs:audibility from listen.js. detail: { at, hexes }: current helicopters not heard after 20 s
-//               of continuous ready, real microphone listening. Any rise restores the hold for that
+//   hfs:audibility from listen.js. detail: { at, hexes, plain }: current helicopters not heard after 20 s
+//               of continuous ready, real microphone listening (`plain`: by quiet() in unheard.js alone). Any rise restores the hold for that
 //               window. Empty on stop, mute, background reset or set/environment change. Expires in
 //               2 s; no estimates, stale data or demo can downgrade a hold. Never saved or uploaded.
 //   hfs:share   from share.js. detail: { id, token }: the consented session being shared, or null. poll() below names it
@@ -615,7 +615,7 @@ function schedule(now, shown) {
     const left = Math.ceil(shown.until) - now;
     consider(now + (left % 1000 || 1000));
   }
-  if (audibility?.hexes.length) consider(Math.floor(audibility.at + MIC_FRESH_MS) + 1);
+  if (audibility?.hexes.length || audibility?.plain?.length) consider(Math.floor(audibility.at + MIC_FRESH_MS) + 1);
   alarm = setTimeout(render, Math.max(0, at - Date.now()));
 }
 
@@ -635,8 +635,14 @@ function render() {
   placeBar();
   const now = Date.now();
   const audible = notHeard(windows, audibility, now);
-  const shown = steady(status(audible, now, lastData, staleAfter(every)), now, trusted, lastData);
-  if (shown.state) trusted = shown;
+  // A clip starts the listening again, so a hold can first look over later than the plain rule had it, and
+  // then end on time with less checking. The hold stays until the banner by either would have ended it.
+  const by = [audibility?.hexes, audibility?.plain].map((hexes, i) => {
+    const heard = notHeard(windows, hexes && { at: audibility.at, hexes }, now);
+    return steady(status(heard, now, lastData, staleAfter(every)), now, trusted?.by[i], lastData);
+  });
+  const shown = by[0].state !== 'hold' && by[1].state === 'hold' ? by[1] : by[0];
+  if (shown.state) trusted = { state: shown.state, by };
   schedule(now, shown);
   const { state, until, current, next, checking, early, unsure, notHeard: quiet } = shown;
   const said = { state, until: until ?? null, checking: !!checking, early: !!early, unsure: unsure?.hex ?? null, notHeard: quiet?.hex ?? null };
