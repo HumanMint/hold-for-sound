@@ -132,6 +132,15 @@ footer .pill, footer .contact-open { display: inline-flex; align-items: center; 
   .actions { grid-column: 2; grid-row: 1; }
 }
 
+/* On a short screen keep Close in reach without covering the field being edited. */
+@media (max-height: 28rem) {
+  .setup-dialog { scroll-padding-top: calc(3.5rem + var(--top)); }
+  .setup-dialog .dialog-heading { padding-block: max(0.25rem, var(--top)) 0.25rem; align-items: center; }
+  .setup-dialog .eyebrow { display: none; }
+  .setup-dialog .dialog-heading > div { min-width: 0; }
+  .setup-dialog .dialog-heading h2 { margin: 0; font-size: var(--text-m); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+}
+
 /* A phone: one column, in the order a mixer needs it. */
 main { display: flex; flex-direction: column; gap: var(--gap); }
 
