@@ -436,6 +436,7 @@ export function createEar({ sampleRate }) {
   let frames, ticks, cols, still, rises, event, up, down, sunk, state;
   let off = false; // the caller says the microphone is muted
   let was = null; // the background, in dB, it knew before it last started again
+  let base = null; // the background as it is measured against, as power
   let most = Infinity; // the most the background can be, as power: what it was before lasting clipping
   // Whether an aircraft that goes unheard is evidence: only once this engine has heard one and measured
   // it, and not after the microphone has come back at least DROP dB quieter than it was (turned down,
@@ -449,6 +450,7 @@ export function createEar({ sampleRate }) {
     if (!keepBackground) {
       if (state?.ready) was = state.background;
       ticks = 0;
+      base = null;
       most = Infinity;
       still = []; // a column every 2 s for 4 min: each bin's usual level is the median of these
     }
@@ -460,6 +462,12 @@ export function createEar({ sampleRate }) {
     state = { at: null, ready: ticks >= WARMUP, signal: !off, level: null, background, rise: 0, noise: false, expected: [], heard: [], tried: [], curves: [] };
   }
   forget();
+  // The microphone stopped, or was moved: nothing from before counts, the clipped sound included.
+  function reset() {
+    clipStart = lastClip = loudAt = -Infinity;
+    filled = counted = 0;
+    forget();
+  }
 
   // What the feed says. Kept when the microphone stops.
   const planes = new Map(); // hex -> { hex, category, seen, s: [{ emit, heard, db, factor }] }
@@ -523,8 +531,6 @@ export function createEar({ sampleRate }) {
     }
     return n;
   }
-
-  const background = () => (state.background == null ? most : 10 ** (state.background / 10));
 
   function column(at) {
     const loud = measure(buf);
@@ -882,6 +888,7 @@ export function createEar({ sampleRate }) {
     // shortcut: a place that did get louder meanwhile reads as noise for 5 min, as any new steady noise does.
     if (ticks >= MEMORY) most = Infinity;
     const usual = Math.min(quantile(memory, Math.min(ticks + 1, MEMORY), 0.2), most);
+    base = usual;
     const ready = ++ticks >= WARMUP;
     const rise = ready || most < Infinity ? dB(now + 1e-15) - dB(usual + 1e-15) : NaN;
     // Far under the background it knew for 3 s: the microphone was turned down or covered, or the room
@@ -1039,7 +1046,7 @@ export function createEar({ sampleRate }) {
 
   return {
     quiet,
-    forget,
+    forget: reset,
     status: () => {
       const s = last < lastClip + LAG ? { ...state, clipping: true } : state;
       return last < loudAt + LAG ? { ...s, loud: true } : s;
@@ -1048,16 +1055,12 @@ export function createEar({ sampleRate }) {
 
     mute(on) {
       off = !!on;
-      if (off) forget();
+      if (off) reset();
     },
 
     push(pcm, endMs, clipped) {
       const start = endMs - (pcm.length / sampleRate) * 1000;
-      if (last != null && Math.abs(start - last) > 1000) {
-        clipStart = lastClip = loudAt = -Infinity;
-        filled = counted = 0;
-        forget();
-      }
+      if (last != null && Math.abs(start - last) > 1000) reset();
       last = endMs;
       if (clipped == null) {
         for (let i = 0; i < pcm.length; i++) if (full(pcm[i])) clipped = true;
@@ -1067,14 +1070,14 @@ export function createEar({ sampleRate }) {
       filled = windows(pcm, endMs, whole, filled, () => {
         levels[counted++ % SMOOTH] = measure(whole);
         const level = quantile(levels, Math.min(counted, SMOOTH), QUIETEST);
-        if (endMs < lastClip + 2 * LAG && dB(level) - dB(background()) >= DETECT) loudAt = endMs;
+        if (endMs < lastClip + 2 * LAG && round(dB(level) - dB(base ?? most)) >= DETECT) loudAt = endMs;
       });
       if (clipped) {
         // Start a fresh window so no tone or swell bridges the missing sound.
         // shortcut: after a full level window without three clean seconds, the gain may have changed.
         if (start >= before + LAG) clipStart = start;
         const lasting = endMs - clipStart >= (1 - QUIETEST) * SMOOTH * HOP_S * 1000;
-        const known = background();
+        const known = base ?? most;
         forget(!lasting);
         if (lasting) most = known;
         passes.clear();

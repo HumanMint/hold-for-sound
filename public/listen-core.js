@@ -253,6 +253,8 @@ export function createCore({ load, save, send, clock = Date.now, changed = () =>
       const old = gate();
       const columns = ear.push(pcm, endMs, source === 'demo' ? false : clipped);
       const s = ear.status();
+      // At once, since clips can keep the engine from its next reading for as long as the sound lasts.
+      if (s.loud) unheard(quiet, feed?.windows ?? [], clock(), { status: s, demo: source === 'demo', stale: old });
       if (clipping !== !!s.clipping) {
         clipping = !!s.clipping;
         if (clipping) {
