@@ -477,16 +477,18 @@ function keepPlace(focused) {
   }
   if (!focused && !selected) return;
   const box = traffic.getBoundingClientRect();
+  const scroller = matchMedia('(min-width: 46rem)').matches ? traffic : page;
   const find = (hex) => [...listed.keys()].find((li) => li.dataset.hex === hex);
   for (const row of [focused, selected && find(selected)]) {
     if (!row) continue;
     const { top, bottom } = row.getBoundingClientRect();
     if (bottom <= box.top || top >= box.bottom) continue;
+    if (scroller === page && (bottom <= 0 || top >= page.clientHeight)) continue;
     return () => {
       const current = find(row.dataset.hex);
       if (current) {
         const shift = current.getBoundingClientRect().top - top;
-        if (shift) traffic.scrollTop += shift;
+        if (shift) scroller.scrollTop += shift;
       }
     };
   }
