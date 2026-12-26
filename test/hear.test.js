@@ -115,6 +115,24 @@ test('sustained clipping invalidates a learned background and only clean sound r
   assert.ok(ear.status().ready && Math.abs(ear.status().background + 65) <= 0.5);
 });
 
+test('noise that goes on through lasting clipping is heard, while the background is learned again too', () => {
+  const ear = createEar({ sampleRate: RATE });
+  const room = createSynth({ sampleRate: RATE, background: 40 });
+  const loud = createSynth({ sampleRate: RATE, background: 55 });
+  ear.push(room.render([], START, START, 60), START + 60_000);
+  const clipped = new Float32Array(RATE / 10).fill(1);
+  for (let i = 1; i <= 100; i++) ear.push(clipped, START + 60_000 + i * 100);
+  for (let s = 71; s <= 130; s++) {
+    ear.push(loud.render([], START, START + (s - 1) * 1000, 1), START + s * 1000);
+    if (s < 77) continue;
+    assert.equal(ear.status().ready, s > 90, `${s} s`);
+    assert.ok(ear.status().noise && ear.status().rise > 10, `${s} s: ${ear.status().rise}`);
+  }
+  // The room is as quiet as it was, so the noise has ended.
+  ear.push(room.render([], START, START + 130_000, 10), START + 140_000);
+  assert.ok(!ear.status().noise && Math.abs(ear.status().rise) < 1);
+});
+
 test('clipping from the start cannot become the background, and the warning lasts three clean seconds', () => {
   const ear = createEar({ sampleRate: RATE });
   const clipped = Float32Array.from({ length: RATE }, (_, i) => Math.min(32767 / 32768, Math.max(-1, 2 * Math.sin(i * Math.PI / 8))));
