@@ -21,7 +21,7 @@ class Element extends EventTarget {
   }
   querySelectorAll() { return []; }
   closest() { return null; }
-  get firstChild() { return this.querySelector(':first'); }
+  get firstChild() { return this.children[0] ?? this.querySelector(':first'); }
   get firstElementChild() { return this.querySelector(':first'); }
   get lastChild() { return this.children.at(-1) ?? this.querySelector(':last'); }
   cloneNode() { return new Element(); }
@@ -31,8 +31,15 @@ class Element extends EventTarget {
   replaceChildren(...nodes) { this.children = nodes; }
   append(...nodes) { this.children.push(...nodes); }
   prepend(...nodes) { this.children.unshift(...nodes); }
-  insertBefore(node, at) { this.children.splice(at ? this.children.indexOf(at) : this.children.length, 0, node); }
-  remove() {}
+  insertBefore(node, at) {
+    node.remove();
+    node.parent = this;
+    this.children.splice(at ? this.children.indexOf(at) : this.children.length, 0, node);
+  }
+  remove() {
+    if (this.parent) this.parent.children.splice(this.parent.children.indexOf(this), 1);
+    this.parent = null;
+  }
   animate() {}
   focus() {}
   select() {}
@@ -50,7 +57,12 @@ let opened = 0;
 export async function open(t, { saved, answer }) {
   mock.timers.enable({ apis: ['Date'], now: START });
   let ran = 0; // performance.now(), which no setting of the clock moves, and what the intervals go by
-  const every = [];
+  const timers = new Set();
+  function schedule(fn, ms, repeat) {
+    const timer = { fn, at: ran + ms, repeat };
+    timers.add(timer);
+    return timer;
+  }
   t.mock.method(performance, 'now', () => ran);
   const elements = new Map();
   const $ = (id) => {
@@ -64,7 +76,7 @@ export async function open(t, { saved, answer }) {
   $('row').content = new Element();
   const doc = Object.assign(new EventTarget(), {
     getElementById: $, querySelector: (name) => $(name), createElement: () => new Element(),
-    documentElement: new Element(), activeElement: new Element(), title: '', hidden: false, visibilityState: 'visible',
+    scrollingElement: new Element(), documentElement: new Element(), activeElement: new Element(), title: '', hidden: false, visibilityState: 'visible',
   });
   const store = new Map(saved ? [['hfs', JSON.stringify(saved)]] : []);
   const win = new EventTarget();
@@ -78,7 +90,9 @@ export async function open(t, { saved, answer }) {
     addEventListener: win.addEventListener.bind(win),
     navigator: {},
     isSecureContext: true,
-    setInterval: (fn, ms) => every.push({ fn, ms }),
+    setInterval: (fn, ms) => schedule(fn, ms, ms),
+    setTimeout: (fn, ms) => schedule(fn, Math.max(1, Math.trunc(ms))),
+    clearTimeout: (timer) => timers.delete(timer),
     fetch: async (url) => {
       asked.push(url);
       return answer(url);
@@ -98,12 +112,20 @@ export async function open(t, { saved, answer }) {
   const page = {
     $, doc, win, form, asked, events, store, settle,
     now: () => Date.now(),
-    // `seconds` go by, one at a time, with what each of them starts finished before the next.
-    async tick(seconds) {
-      for (let i = 0; i < seconds; i++) {
-        ran += 1000;
-        mock.timers.setTime(Date.now() + 1000);
-        for (const { fn, ms } of every) if (ran % ms === 0) fn();
+    tick: (seconds) => page.advance(seconds * 1000),
+    // Run each alarm on its own millisecond, including any set by an earlier one.
+    async advance(ms) {
+      const end = ran + ms;
+      while (ran < end) {
+        const next = Math.min(end, ...[...timers].map((timer) => timer.at));
+        mock.timers.setTime(Date.now() + next - ran);
+        ran = next;
+        for (const timer of timers) {
+          if (timer.at !== ran) continue;
+          if (timer.repeat) timer.at += timer.repeat;
+          else timers.delete(timer);
+          timer.fn();
+        }
         await settle();
       }
     },

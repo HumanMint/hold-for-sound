@@ -345,7 +345,8 @@ h3 { font-size: var(--text-s); font-weight: 700; margin-top: 1.25rem; padding-bo
 @container (min-width: 26rem) {
   .facts { padding-left: 6rem; } /* under the name: the time column's 4.5rem, the gap, and the button's edge and padding */
 }
-/* Old data: the rows are left as they were, all in grey so they don't read as live, and still readable. */
+/* Keep the names readable on old data but give no estimate of loudness. */
+main:has(#status[data-stale]) .traffic .level { display: none; }
 main:has(#status[data-stale]) .traffic { --ink: var(--ink-2); color: var(--ink); }
 
 /* Notifications: a running log, newest first. The mark repeats the banner's shapes. */
