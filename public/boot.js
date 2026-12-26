@@ -11,6 +11,7 @@ addEventListener('load', () => setTimeout(() => {
   // so a reload would run it again: fetch every file again, past the browser's copy, for that reload.
   if (error || !started) for (const { name } of performance.getEntriesByType('resource')) if (name.includes('/r/')) fetch(name, { cache: 'reload' }).catch(() => {});
   if (started) return;
+  document.getElementById('status').dataset.stale = '';
   document.getElementById('word').textContent = "Didn't load";
   document.getElementById('then').textContent = `Reload the page.${error ? ` ${error}` : ''}`;
 }, 6000));
