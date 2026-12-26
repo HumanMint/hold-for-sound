@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { unheard, notHeard } from '../public/unheard.js';
+import { quiet, unheard, notHeard } from '../public/unheard.js';
 import { status } from '../public/status.js';
 
 const win = { hex: 'rotor1', category: 'A7', start: 0, end: 100_000 };
@@ -93,6 +93,27 @@ test('the next window for the same helicopter inherits neither quiet nor sound',
     const next = [{ ...win, start }];
     assert.deepEqual(run(known, 73_000, 92_000, next), []);
     assert.deepEqual(run(known, 93_000, 93_000, next), ['rotor1']);
+  }
+});
+
+test('from one reading to the next a helicopter is the same one, and any gap starts again', () => {
+  const rule = (known, from, to, windows = [win], extra) => {
+    let ids;
+    for (let now = from; now <= to; now += 1000) ids = quiet(known, windows, now, sample(now, extra));
+    return ids;
+  };
+  const next = [{ ...win, start: 20_600 }];
+  for (const [rise, want] of [[0, ['rotor1']], [4, []]]) {
+    const known = new Map();
+    rule(known, 0, 20_000, [{ ...win, end: 20_100 }], { rise });
+    assert.deepEqual(rule(known, 21_000, 60_000, next), want);
+  }
+  for (const gap of [(known) => quiet(known, [], 21_000, sample(21_000)), (known) => quiet(known, [win], 21_000, null), () => {}]) {
+    const known = new Map();
+    rule(known, 0, 20_000);
+    gap(known);
+    assert.deepEqual(rule(known, 23_000, 42_000), []);
+    assert.deepEqual(rule(known, 43_000, 43_000), ['rotor1']);
   }
 });
 

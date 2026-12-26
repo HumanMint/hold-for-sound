@@ -43,7 +43,7 @@
 //   the aircraft and can name it, but a pass whose peak was due while the track was an estimate is
 //   never stored: when and how loud it was predicted to be were both guesses.
 
-import { unheard } from './unheard.js';
+import { quiet, unheard } from './unheard.js';
 import { createEar } from './hear.js';
 import { tune, remember } from './tune.js';
 import { STALE_MS } from './status.js';
@@ -72,24 +72,25 @@ export function createCore({ load, save, send, clock = Date.now, changed = () =>
   let back = 0; // when flight data last turned fresh after being old: passes reaching back before it are not learned
   let cut = false; // flight data that was there has gone old, and not yet come back
   let gaps = []; // [[from, to], ...]: the stretches in which flight data was old. The last `to` is Infinity until it is fresh again
-  // What was heard and how long it stayed quiet in each helicopter window, by the engine and by its
-  // detector on the whole sound (hear.js). Only a window that both find quiet is said to be.
-  const [clean, whole] = [0, 1].map(() => ({ known: new Map(), at: null, hexes: [] }));
+  // Whether anything is heard in each helicopter window, by both rules in unheard.js. The sound is what the
+  // detector on the whole sound finds and what the engine matches; quiet counts only while the engine, which
+  // each clip starts again, has a reading too.
+  const [lasting, plain] = [new Map(), new Map()];
+  let read = { at: null, hexes: [] }; // that detector's last reading (null after a gap), and the windows quiet() found quiet at it
   let hushed = false; // the page was last told of such a window
-  function judge(side, at, sample) {
-    side.at = at;
-    side.hexes = unheard(side.known, feed?.windows ?? [], clock(), sample);
-  }
-  function tell() {
-    const hexes = clean.hexes.filter((hex) => whole.hexes.includes(hex));
+  function tell(sample) {
+    const hexes = unheard(lasting, feed?.windows ?? [], clock(), sample).filter((hex) => read.hexes.includes(hex));
     hushed = hexes.length > 0;
-    send('hfs:audibility', { at: hushed ? Math.min(clean.at, whole.at) : clock(), hexes });
+    send('hfs:audibility', { at: hushed ? read.at : clock(), hexes });
+  }
+  function listened(at, sample) {
+    read = { at, hexes: quiet(plain, feed?.windows ?? [], clock(), sample) };
+    tell(sample);
   }
   function clearQuiet() {
-    for (const side of [clean, whole]) {
-      side.known.clear();
-      Object.assign(side, { at: null, hexes: [] });
-    }
+    lasting.clear();
+    plain.clear();
+    read = { at: null, hexes: [] };
     tell();
   }
   const heard = []; // { at, rise } once a second: how far the sound was above the background
@@ -240,11 +241,7 @@ export function createCore({ load, save, send, clock = Date.now, changed = () =>
       forecast.update(feed);
       if (!gate()) {
         ear?.update(feed);
-        if (clean.known.size || whole.known.size) {
-          judge(clean, clean.at);
-          judge(whole, whole.at);
-          tell();
-        }
+        if (lasting.size) tell();
       }
       sync();
       return moved;
@@ -273,16 +270,10 @@ export function createCore({ load, save, send, clock = Date.now, changed = () =>
       const columns = ear.push(pcm, endMs, source === 'demo' ? false : clipped);
       const s = ear.status();
       const w = ear.whole();
-      if (w.at != null && w.at !== whole.at) {
-        judge(whole, w.at, { status: w, demo: source === 'demo', stale: old });
-        if (hushed) tell(); // at once: the engine's next reading can be a second away, or more after a clip
-      }
+      if (w.at !== read.at) listened(w.at, { status: { ...w, heard: s.heard, clean: s.ready && s.at != null }, demo: source === 'demo', stale: old });
       if (clipping !== !!s.clipping) {
         clipping = !!s.clipping;
-        if (clipping) {
-          judge(clean, clock(), { status: s, stale: old });
-          tell();
-        }
+        if (clipping) tell(null);
         changed();
       }
       // A fresh quarter-second window after each clip, even if the warning is still showing.
@@ -290,8 +281,6 @@ export function createCore({ load, save, send, clock = Date.now, changed = () =>
       since.push(...columns);
       if (s.at == null || s.at === seenAt) return columns;
       seenAt = s.at;
-      judge(clean, s.at, { status: s, demo: source === 'demo', stale: old });
-      tell();
       // The engine's level is smoothed over 6 s, so it describes the moment 3 s before.
       if (s.ready && !s.clipping) heard.push({ at: s.at - 3000, rise: s.rise });
       while (heard[0]?.at < s.at - 240_000) heard.shift();
