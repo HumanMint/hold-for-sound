@@ -276,6 +276,16 @@ export function fitLabel(c, now) {
   return out.join(' · ');
 }
 
+export function levelLines(status) {
+  const s = status?.signal && !status.clipping ? status : {};
+  const value = (db) => Number.isFinite(db) ? signed(db) : '—';
+  return [
+    `Input (A-weighted dBFS) ${value(s.level)}`,
+    `Background (A-weighted dBFS) ${value(s.ready ? s.background : null)}`,
+    `Rise (dB) ${value(s.ready ? s.rise : null)}`,
+  ];
+}
+
 // Why an expected aircraft was or was not matched, one line each, loudest first: its name, how much
 // its pitch is bending, what the tone search made of it (hear.js `tried`) and, if a heard curve was
 // tried against it, what that made of it. At most `most` lines.
