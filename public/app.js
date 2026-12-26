@@ -262,9 +262,7 @@ const paused = () => document.hidden && !shared && Math.min(since(turnedAt), sin
 document.addEventListener('visibilitychange', () => {
   turnedAt = stamp();
   if (document.hidden) return;
-  // Drop old data at once. The next tick will ask with the new clock.
-  if (site && setBack(ticked, turnedAt)) forget();
-  else poll();
+  if (!setBack(ticked, turnedAt)) poll(); // after a clock change the next tick asks
   render();
 });
 
@@ -616,6 +614,7 @@ function schedule(now, shown) {
 function render() {
   if (redo) return; // what there is to show is for the setting before: work() is about to run, and draws
   if (!site) return;
+  if (lastData && setBack(ticked, stamp())) forget(); // never revive an old Clear between ticks
   if (weather && !freshWeather(weather, Date.now())) clearWeather();
   // What it last knew must not greet whoever comes back, nor an error it is past waiting for.
   if (paused() !== resting) {
