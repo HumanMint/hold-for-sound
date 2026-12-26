@@ -333,6 +333,7 @@ test('what is heard is said in words that change only with the facts', () => {
   const body = (s, stale = false) => say({ status: s, name, stale })[1];
   assert.deepEqual(say({ status: status([], false), name }), ['Learning the background', 'About 20 seconds.']);
   assert.deepEqual(say({ status: status([]), name }), ['Quiet', '']);
+  assert.deepEqual(say({ status: { clipping: true, ready: false }, name }), ['Input clipping', 'Lower the input level.']);
   assert.deepEqual(say({ status: status([heardAs('bbb222', 'doppler')]), name }), ['Hearing N123AB', 'Matched by pitch.']);
   assert.deepEqual(say({ status: status([heardAs('bbb222', 'doppler'), heardAs('aaa111', 'doppler')]), name }), ['Hearing N123AB and UAL12', 'Matched by pitch.']);
   assert.deepEqual(say({ status: status([heardAs('aaa111', 'envelope', ['aaa111'])]), name }), ['Hearing UAL12', 'Matched by loudness.']);

@@ -33,7 +33,7 @@ test('a rise, noise or any attribution restores and latches the hold for this wi
 test('demo, stale, startup, missing signal, missing audio and interrupted listening give no negative evidence', () => {
   for (const bad of [
     { ...sample(21_000), demo: true }, { ...sample(21_000), stale: true },
-    sample(21_000, { ready: false }), sample(21_000, { signal: false }),
+    sample(21_000, { ready: false }), sample(21_000, { signal: false }), sample(21_000, { clipping: true }),
     sample(21_000, { rise: null }), sample(18_000), sample(22_000), null,
   ]) {
     const known = new Map();

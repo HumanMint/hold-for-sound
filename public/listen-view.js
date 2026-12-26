@@ -358,6 +358,7 @@ const or = list('disjunction');
 // The words only change when the facts do. A headline is short enough for one line on a
 // phone, and what follows it for two: listen.css gives them that room and no more.
 export function say({ status, name, stale }) {
+  if (status.clipping) return ['Input clipping', 'Lower the input level.'];
   if (status.signal === false) return ['No microphone signal', 'Check it is not muted and the right input is chosen.'];
   if (!status.ready) return ['Learning the background', 'About 20 seconds.'];
   const { heard } = status;
