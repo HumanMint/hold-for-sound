@@ -61,7 +61,10 @@ export const pitchY = (hz, band) => band.y + band.h * (1 - (48 * Math.log2(hz / 
 
 // How dark the spectrogram is drawn, 0 to 1, for a bin `above` dB over its usual level. Under 2 dB is
 // the background's own flicker; 26 dB over is as loud as anything gets.
-export const shade = (above) => clamp((above - 2) / 24);
+const FAINT = 2;
+const STRONG = 26;
+export const shade = (above) => clamp((above - FAINT) / (STRONG - FAINT));
+export const pitchKey = `Pitch · ${FAINT}–${STRONG} dB over background`;
 
 // Which spectrogram bins each of `rows` pixel rows shows, top row (highest pitch) first, as [from, to)
 // pairs. With fewer rows than bins a row takes the strongest of its bins, so a thin tone is not lost.
