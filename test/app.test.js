@@ -188,6 +188,29 @@ for (const every of [10, 30, 60]) {
   });
 }
 
+test('a redraw between two small clock changes cannot keep stale data clear', async (t) => {
+  const page = await once(t, []);
+  await page.advance(19_100);
+  page.setClock(-600);
+  await page.send('hfs:audibility', { at: page.now(), hexes: [] });
+  page.setClock(-600);
+  await page.advance(1000);
+  checkState(page, '', 'Waiting');
+  assert.equal(latest(page, 'update').dataAt, 0);
+});
+
+test('a clock change on return asks once, on the tick that starts a fresh sky', async (t) => {
+  const page = await open(t, { saved: saved(), answer: () => sky() });
+  await page.show(false);
+  await page.advance(700);
+  page.setClock(-11_000);
+  await page.show(true);
+  checkState(page, '', 'Waiting');
+  await page.advance(300);
+  checkState(page, 'clear', 'Clear');
+  assert.equal(page.asked.length, 2);
+});
+
 test('a clock set back while hidden cannot revive a Clear on return', async (t) => {
   const page = await once(t, [jet(10)]);
   await page.show(false);

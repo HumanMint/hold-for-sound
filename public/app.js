@@ -261,7 +261,9 @@ const paused = () => document.hidden && !shared && Math.min(since(turnedAt), sin
 document.addEventListener('visibilitychange', () => {
   turnedAt = stamp();
   if (document.hidden) return;
-  if (!setBack(ticked, turnedAt)) poll(); // after a clock change render forgets the old sky first
+  // Drop old data at once. The next tick will ask with the new clock.
+  if (site && setBack(ticked, turnedAt)) forget();
+  else poll();
   render();
 });
 
@@ -608,19 +610,9 @@ function schedule(now, shown) {
   alarm = setTimeout(render, Math.max(0, at - Date.now()));
 }
 
-let ticked = stamp();
 function render() {
   if (redo) return; // what there is to show is for the setting before: work() is about to run, and draws
   if (!site) return;
-  // Check both clocks on every redraw, including a return from sleep before the next tick.
-  const clock = stamp();
-  const reset = setBack(ticked, clock);
-  ticked = clock;
-  if (reset) {
-    forget();
-    pace = pacer();
-    poll();
-  }
   if (weather && !freshWeather(weather, Date.now())) clearWeather();
   // What it last knew must not greet whoever comes back, nor an error it is past waiting for.
   if (paused() !== resting) {
@@ -995,4 +987,15 @@ if (!useCrew && site) {
   poll();
 }
 setInterval(poll, 5000);
-setInterval(render, 1000);
+// Compare a whole second at a time. Redraws in between must not hide two small clock changes.
+let ticked = stamp();
+setInterval(() => {
+  const now = stamp();
+  if (site && setBack(ticked, now)) {
+    forget();
+    pace = pacer();
+    poll();
+  }
+  ticked = now;
+  render();
+}, 1000);
