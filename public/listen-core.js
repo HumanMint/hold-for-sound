@@ -245,18 +245,17 @@ export function createCore({ load, save, send, clock = Date.now, changed = () =>
       const s = ear.status();
       if (clipping !== !!s.clipping) {
         clipping = !!s.clipping;
-        if (clipping) {
-          clearQuiet();
-          since.length = 0;
-        }
+        if (clipping) clearQuiet();
         changed();
       }
+      // A fresh quarter-second window after each clip, even if the warning is still showing.
+      if (s.clipping && columns[0]?.at - since.at(-1)?.at >= 250) since.length = 0;
       since.push(...columns);
       if (s.at == null || s.at === seenAt) return columns;
       seenAt = s.at;
       send('hfs:audibility', { at: s.at, hexes: unheard(quiet, feed?.windows ?? [], clock(), { status: s, demo: source === 'demo', stale: old }) });
       // The engine's level is smoothed over 6 s, so it describes the moment 3 s before.
-      if (s.ready) heard.push({ at: s.at - 3000, rise: s.rise });
+      if (s.ready && !s.clipping) heard.push({ at: s.at - 3000, rise: s.rise });
       while (heard[0]?.at < s.at - 240_000) heard.shift();
       // The tones from the second the engine was surest of them, which is the set it files with the pass.
       for (const h of s.heard) if (h.how === 'doppler' && h.confidence > (tones.get(h.hex)?.confidence ?? 0)) tones.set(h.hex, { hz: h.tones, fundamental: h.fundamental, confidence: h.confidence });

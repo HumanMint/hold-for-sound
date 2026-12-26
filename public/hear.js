@@ -418,7 +418,8 @@ export function createEar({ sampleRate }) {
   let fill = 0;
   let last = null; // time of the last sample pushed
   const full = clipDetector(sampleRate);
-  let clippedUntil = -Infinity;
+  let clipStart = -Infinity;
+  let lastClip = -Infinity;
 
   // What is being heard. forget() clears all of this.
   let frames, ticks, cols, still, rises, event, up, down, sunk, state;
@@ -432,14 +433,18 @@ export function createEar({ sampleRate }) {
   const quiet = new Float32Array(BINS);
   const recent = new Float32Array(SMOOTH); // A-weighted power of each of the last 6 s of columns
   const memory = new Float32Array(MEMORY); // the level, once a second
-  function forget() {
-    if (state?.ready) was = state.background;
-    fill = frames = ticks = up = down = sunk = 0;
+  function forget(keepBackground = false) {
+    if (!keepBackground) {
+      if (state?.ready) was = state.background;
+      ticks = 0;
+      still = []; // a column every 2 s for 4 min: each bin's usual level is the median of these
+    }
+    fill = frames = up = down = sunk = 0;
     cols = []; // the last 30 s of columns
-    still = []; // a column every 2 s for 4 min: each bin's usual level is the median of these
     rises = []; // { at, rise, hum } once a second for 10 min
     event = null; // the stretch of noise going on now: { from, peak, at, known, seen, pick, run }
-    state = { at: null, ready: false, signal: !off, level: null, background: null, rise: 0, noise: false, expected: [], heard: [], tried: [], curves: [] };
+    const background = keepBackground ? state.background : null;
+    state = { at: null, ready: ticks >= WARMUP, signal: !off, level: null, background, rise: 0, noise: false, expected: [], heard: [], tried: [], curves: [] };
   }
   forget();
 
@@ -849,7 +854,8 @@ export function createEar({ sampleRate }) {
       return;
     }
     if (ticks === WARMUP && was != null && dB(usual) <= was - DROP) hears = false;
-    const stamp = at - LAG;
+    // Until the six seconds fill again, the middle of the clean sound cannot precede the clip.
+    const stamp = at - Math.min(LAG, (at - lastClip) / 2);
     // A hum is one to the end: in the quiet tail of a noise, where its tones are too faint to pick out,
     // it is taken to be what it was the second before.
     rises.push({ at: stamp, rise, hum: rise >= DETECT ? steady(now - usual) >= TONAL : !!event && !!rises.at(-1)?.hum });
@@ -978,7 +984,7 @@ export function createEar({ sampleRate }) {
         // aircraft that was expected fits the whole of it: then that aircraft's own pass says what is
         // known. One that was merely expected at the time does not make the noise its own.
         // shortcut: a passing truck swells like an aircraft; only length (10 s or more) sets them apart here.
-        if (stamp - event.from >= 10000 && !event.known && ![...event.seen].some((plane) => fit(plane, event.from - 10000, stamp) < FIT)) {
+        if (event.from > lastClip + LAG && stamp - event.from >= 10000 && !event.known && ![...event.seen].some((plane) => fit(plane, event.from - 10000, stamp) < FIT)) {
           const blank = { hex: null, category: null, predPeak: null, floor: null, onsetErr: null, peakErr: null, tones: [], fundamental: null, curve: null };
           file({ at: event.at, how: 'unexplained', heard: true, confidence: 0, rise: round(event.peak), seconds: Math.round((stamp - event.from) / 1000), ...blank });
         }
@@ -993,7 +999,7 @@ export function createEar({ sampleRate }) {
   return {
     quiet,
     forget,
-    status: () => last < clippedUntil ? { ...state, clipping: true } : state,
+    status: () => last < lastClip + LAG ? { ...state, clipping: true } : state,
     observations: () => done.splice(0),
 
     mute(on) {
@@ -1002,17 +1008,19 @@ export function createEar({ sampleRate }) {
     },
 
     push(pcm, endMs, clipped) {
-      if (last != null && Math.abs(endMs - (pcm.length / sampleRate) * 1000 - last) > 1000) forget();
+      const start = endMs - (pcm.length / sampleRate) * 1000;
+      if (last != null && Math.abs(start - last) > 1000) forget();
       last = endMs;
       if (clipped == null) {
         for (let i = 0; i < pcm.length; i++) if (full(pcm[i])) clipped = true;
       }
       if (clipped) {
-        if (endMs >= clippedUntil || fill) {
-          forget();
-          passes.clear();
-        }
-        clippedUntil = endMs + 3000;
+        // Start a fresh window so no tone or swell bridges the missing sound.
+        // shortcut: after a full level window without three clean seconds, the gain may have changed.
+        if (start >= lastClip + LAG) clipStart = start;
+        lastClip = endMs;
+        forget(endMs - clipStart < SMOOTH * HOP_S * 1000);
+        passes.clear();
         return [];
       }
       const made = [];
