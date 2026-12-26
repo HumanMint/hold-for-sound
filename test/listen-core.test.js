@@ -740,6 +740,20 @@ test('repeated clips leave only one fresh second of spectrogram in the next repo
   assert.deepEqual(reports[0].columns.map((c) => c.at - START), Array.from({ length: 8 }, (_, i) => 11625 + 125 * i));
 });
 
+test('a clip cannot erase a helicopter heard earlier in the same window', () => {
+  const r = rig({ slider: 60 });
+  r.windows = [{ hex: 'rotor1', category: 'A7', start: START, end: START + 180_000 }];
+  r.poll();
+  r.core.begin('mic', RATE);
+  r.listen(45, quiet());
+  assert.deepEqual(r.audibility.hexes, ['rotor1']);
+  r.listen(10, createSynth({ sampleRate: RATE, background: 65 }));
+  assert.ok(r.core.ear.status().rise >= 3);
+  r.core.hear(new Float32Array(128).fill(1), START + 55_008);
+  r.listen(35, quiet());
+  assert.equal(r.warning(r.windows).state, 'hold');
+});
+
 test('clipping cancels quiet helicopter evidence and discards the pass being measured', () => {
   const r = rig({ slider: 60 });
   r.windows = [{ hex: 'rotor1', category: 'A7', start: START, end: START + 180_000 }];

@@ -245,7 +245,11 @@ export function createCore({ load, save, send, clock = Date.now, changed = () =>
       const s = ear.status();
       if (clipping !== !!s.clipping) {
         clipping = !!s.clipping;
-        if (clipping) clearQuiet();
+        if (clipping) {
+          const at = clock();
+          const hexes = unheard(quiet, feed?.windows ?? [], at, { status: s, stale: old });
+          send('hfs:audibility', { at, hexes });
+        }
         changed();
       }
       // A fresh quarter-second window after each clip, even if the warning is still showing.
