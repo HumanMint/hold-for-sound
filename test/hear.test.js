@@ -125,7 +125,8 @@ test('a propeller aircraft is picked out of three candidates by its Doppler curv
 
 test('a steady hum with harmonics is not pinned on any aircraft', () => {
   // The hum starts after the background is learned, while three silent aircraft pass with changing Doppler.
-  const { seconds, observations } = named({ seconds: 115, feed: [prop, behind, beside], sounding: [], synth: { hum: { hz: 60, db: 50, from: START + 30_000 } } });
+  const { seconds, observations, statuses } = named({ at: [60], seconds: 115, feed: [prop, behind, beside], sounding: [], synth: { hum: { hz: 60, db: 50, from: START + 30_000 } } });
+  assert.equal(statuses[60].heard[0].hum, true);
   assert.deepEqual(aircraftNamed(seconds), []);
   assert.ok(seconds['null/level'] > 30, 'it is heard as noise, just not as one of them');
   assert.deepEqual(remember([], observations), [], 'and nothing is learned from those passes');

@@ -963,7 +963,7 @@ export function createEar({ sampleRate }) {
       const clear = pick && event.run >= 2 && stamp - event.from >= 6000;
       const who = clear
         ? { hex: fits[0].hex, how: 'envelope', confidence: fits.length > 1 ? TRUST.picked : TRUST.alone }
-        : { hex: null, how: 'level', confidence: 0 };
+        : { hex: null, how: 'level', confidence: 0, hum: rises.at(-1).hum };
       heard.push({ ...who, candidates: cands.map((c) => c.plane.hex), tones: [], fundamental: null });
     }
     if (event) {

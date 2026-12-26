@@ -344,9 +344,12 @@ test('what is heard is said in words that change only with the facts', () => {
   // whatever else is passed in, such as a note of how it was named a second ago.
   const withdrawn = status([heardAs(null, 'level', ['bbb222'])]);
   for (const was of ['envelope', 'doppler']) {
-    assert.deepEqual(say({ status: withdrawn, name, matched: new Map([['bbb222', was]]) }), ['Aircraft noise', 'Probably N123AB.']);
+    assert.deepEqual(say({ status: withdrawn, name, matched: new Map([['bbb222', was]]) }), ['Unmatched noise', 'Could be N123AB.']);
   }
-  assert.equal(body(status([heardAs(null, 'level', ['aaa111'])])), 'Probably UAL12.');
+  assert.deepEqual(say({ status: status([{ ...heardAs(null, 'level', ['aaa111']), hum: true }]), name }), ['Steady noise', '']);
+  assert.deepEqual(say({ status: status([{ ...heardAs(null, 'level'), hum: true }]), name }), ['Unexplained noise', 'No tracked aircraft fits it.']);
+  assert.equal(body(status([heardAs(null, 'level', ['aaa111'])])), 'Could be UAL12.');
+  assert.equal(head(status([heardAs(null, 'level', ['aaa111', 'ccc333'])])), 'Unmatched noise');
   assert.equal(body(status([heardAs(null, 'level', ['aaa111', 'ccc333'])])), 'Could be UAL12 or DAL9.');
   assert.equal(body(status([heardAs(null, 'level', ['aaa111', 'bbb222', 'ccc333', 'd', 'e'])])), 'Could be UAL12, N123AB, DAL9 or 2 more.');
   // Noise with no candidate: said plainly, and never as an aircraft.

@@ -354,9 +354,8 @@ const or = list('disjunction');
 // What is being heard, as [headline, a few words more]. `status` is the engine's, `name` gives an
 // aircraft's name for its hex, and `stale` is true when flight data has stopped. Only what the engine
 // says now decides the words: an aircraft it named a moment ago is not named any longer once it
-// reports plain noise, because noise that follows a match may be something else. (It can only pin
-// tones on an aircraft while its pitch is bending, so a propeller aircraft is "probably" before and
-// after that.) The words only change when the facts do. A headline is short enough for one line on a
+// reports plain noise, because noise that follows a match may be something else.
+// The words only change when the facts do. A headline is short enough for one line on a
 // phone, and what follows it for two: listen.css gives them that room and no more.
 export function say({ status, name, stale }) {
   if (status.signal === false) return ['No microphone signal', 'Check it is not muted and the right input is chosen.'];
@@ -368,10 +367,10 @@ export function say({ status, name, stale }) {
   if (tones.length) return [`Hearing ${and(tones.map((h) => name(h.hex)))}`, 'Matched by pitch.'];
   const [h] = heard;
   if (h.how === 'envelope') return [`Hearing ${name(h.hex)}`, 'Matched by loudness.'];
+  if (!h.candidates.length) return ['Unexplained noise', 'No tracked aircraft fits it.'];
+  if (h.hum) return ['Steady noise', ''];
   const who = h.candidates.map(name);
-  if (who.length > 1) return ['Aircraft noise', `Could be ${or(who.length > 3 ? [...who.slice(0, 3), `${who.length - 3} more`] : who)}.`];
-  if (who.length) return ['Aircraft noise', `Probably ${who[0]}.`];
-  return ['Unexplained noise', 'No tracked aircraft fits it.'];
+  return ['Unmatched noise', `Could be ${or(who.length > 3 ? [...who.slice(0, 3), `${who.length - 3} more`] : who)}.`];
 }
 
 // Why the microphone is not running, as [headline, what to do].
