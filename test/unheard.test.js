@@ -33,7 +33,7 @@ test('a rise, noise or any attribution restores and latches the hold for this wi
 test('demo, stale, startup, missing signal, missing audio and interrupted listening give no negative evidence', () => {
   for (const bad of [
     { ...sample(21_000), demo: true }, { ...sample(21_000), stale: true },
-    sample(21_000, { ready: false }), sample(21_000, { signal: false }), sample(21_000, { clipping: true }),
+    sample(21_000, { ready: false }), sample(21_000, { signal: false }), sample(21_000, { clipping: true, clipAt: 21_000 }),
     sample(21_000, { rise: null }), sample(18_000), sample(22_000), null,
   ]) {
     const known = new Map();
@@ -67,10 +67,28 @@ test('clean sound counts during the clipping warning, even across a listening ga
 test('a clip counts as a sound heard in its own window only', () => {
   const known = new Map();
   run(known);
-  assert.deepEqual(unheard(known, [win], 21_000, sample(21_000, { at: null, ready: false, clipping: true })), []);
+  assert.deepEqual(unheard(known, [win], 21_000, sample(21_000, { at: null, ready: false, clipping: true, clipAt: 21_000 })), []);
   assert.deepEqual(run(known, 22_000, 90_000), []);
   const next = [{ ...win, start: 100_000, end: 200_000 }];
   assert.deepEqual(run(known, 100_000, 120_000, next), ['rotor1']);
+});
+
+test('a clip just before a window is not a sound heard in it, though its warning is still up', () => {
+  const known = new Map();
+  const next = [{ ...win, start: 1500 }];
+  for (const at of [1000, 2000, 3000]) unheard(known, next, at, sample(at, { clipping: true, clipAt: 900 }));
+  assert.deepEqual(run(known, 4000, 21_000, next), []);
+  assert.deepEqual(run(known, 22_000, 22_000, next), ['rotor1']);
+});
+
+test('a window missing from one flight update keeps what was heard in it', () => {
+  for (const extra of [{ rise: 4 }, { clipping: true, clipAt: 1000 }]) {
+    const known = new Map();
+    unheard(known, [win], 1000, sample(1000, extra));
+    unheard(known, [], 2000);
+    assert.deepEqual(unheard(known, [win], 2200), []);
+    assert.deepEqual(run(known, 3000, 60_000), []);
+  }
 });
 
 test('the next window for the same helicopter inherits neither quiet nor sound', () => {

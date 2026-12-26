@@ -115,6 +115,16 @@ test('sustained clipping invalidates a learned background and only clean sound r
   assert.ok(ear.status().ready && Math.abs(ear.status().background + 65) <= 0.5);
 });
 
+test('noise that goes on through clipping in the first 20 seconds is heard too', () => {
+  const ear = createEar({ sampleRate: RATE });
+  const loud = createSynth({ sampleRate: RATE, background: 55 });
+  ear.push(createSynth({ sampleRate: RATE, background: 40 }).render([], START, START, 15), START + 15_000);
+  const clipped = new Float32Array(RATE / 10).fill(1);
+  for (let i = 1; i <= 70; i++) ear.push(clipped, START + 15_000 + i * 100);
+  ear.push(loud.render([], START, START + 22_000, 60), START + 82_000);
+  assert.ok(ear.status().ready && ear.status().noise && ear.status().rise > 10);
+});
+
 test('noise that goes on through lasting clipping is heard, while the background is learned again too', () => {
   const ear = createEar({ sampleRate: RATE });
   const room = createSynth({ sampleRate: RATE, background: 40 });

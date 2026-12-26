@@ -219,6 +219,20 @@ test('selecting an aircraft after a clock setback cannot bring back an old Clear
   assert.equal(page.asked.length, asked + 1);
 });
 
+test('small clock corrections, however many, cannot bring back a Clear', async (t) => {
+  const page = await once(t, []);
+  const { dataAt, staleMs } = latest(page, 'update');
+  await page.advance(Math.floor(dataAt + staleMs) + 1 - page.now());
+  checkState(page, '', 'No data');
+  for (let i = 0; i < 6; i++) {
+    page.setClock(-900);
+    await page.send('hfs:select', { hex: 'aaa111' });
+    checkState(page, '', 'No data');
+    await page.advance(1000);
+    checkState(page, '', 'No data');
+  }
+});
+
 test('a redraw between two small clock changes cannot keep stale data clear', async (t) => {
   const page = await once(t, []);
   await page.advance(19_100);

@@ -1004,7 +1004,7 @@ export function createEar({ sampleRate }) {
   return {
     quiet,
     forget,
-    status: () => last < lastClip + LAG ? { ...state, clipping: true } : state,
+    status: () => last < lastClip + LAG ? { ...state, clipping: true, clipAt: lastClip } : state,
     observations: () => done.splice(0),
 
     mute(on) {
@@ -1028,7 +1028,7 @@ export function createEar({ sampleRate }) {
         if (start >= lastClip + LAG) clipStart = start;
         lastClip = endMs;
         const lasting = endMs - clipStart >= SMOOTH * HOP_S * 1000;
-        const known = state.ready ? 10 ** (state.background / 10) : most;
+        const known = state.background == null ? most : 10 ** (state.background / 10);
         forget(!lasting);
         if (lasting) most = known;
         passes.clear();
