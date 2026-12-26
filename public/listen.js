@@ -440,17 +440,24 @@ function draw() {
   // edge, or the right edge or the middle with `align`; `y` is the middle of the line.
   const labels = labelSpace(W, base, row, k);
   const fits = [];
-  const write = (text, x, y, colour, weight = 500, align = 0) => {
+  // lay() keeps the room and gives back what draws the words, or null where there is none.
+  const lay = (text, x, y, colour, weight = 500, align = 0) => {
     const w = widthOf(text, weight);
     const left = labels.take(x - w * align, y, w);
-    if (left == null) return false;
-    c.globalAlpha = 0.85;
-    c.fillStyle = paint.panel;
-    c.fillRect(left - 3 * k, Math.round(y - row / 2), w + 6 * k, row);
-    c.globalAlpha = 1;
-    c.fillStyle = colour;
-    c.fillText(text, left, y);
-    return true;
+    return left == null ? null : () => {
+      widthOf(text, weight); // sets the font
+      c.globalAlpha = 0.85;
+      c.fillStyle = paint.panel;
+      c.fillRect(left - 3 * k, Math.round(y - row / 2), w + 6 * k, row);
+      c.globalAlpha = 1;
+      c.fillStyle = colour;
+      c.fillText(text, left, y);
+    };
+  };
+  const write = (...words) => {
+    const ink = lay(...words);
+    ink?.();
+    return !!ink;
   };
 
   c.clearRect(0, 0, W, H);
@@ -611,17 +618,21 @@ function draw() {
   if (source === 'demo') flags.unshift({ hex: '', x: 6 * k, w: widthOf('Demo sound', 700) + 6 * k });
   rowOf = place(flags, source ? (g.width < 600 ? 2 : 3) : 3, new Map(rowOf).set('', 0), 10 * k);
   view.hits = [];
+  const names = []; // drawn after every pole, so that no pole crosses a name
   for (const f of flags) {
     if (!f.s || !rowOf.has(f.hex)) continue;
     const y = pitch.y + rowOf.get(f.hex) * row + row / 2 + 2 * k;
     const colour = f.s.chosen ? paint.accent : old ? paint['ink-2'] : paint.ink;
-    if (!write(f.text, f.x, y, colour, f.s.chosen ? 700 : 500)) continue;
+    const ink = lay(f.text, f.x, y, colour, f.s.chosen ? 700 : 500);
+    if (!ink) continue;
+    names.push(ink);
     c.globalAlpha = f.s.chosen ? 1 : 0.4;
     pen(1, colour);
     rule(crisp(f.s.x), y + row / 2, crisp(f.s.x), Math.max(f.s.y, level.y));
     c.globalAlpha = 1;
     view.hits.push({ hex: f.hex, x0: f.x - 8 * k, x1: f.x + f.w + 8 * k, y0: y - row / 2 - 4 * k, y1: y + row / 2 + 4 * k });
   }
+  for (const ink of names) ink();
 
   // The pitch scale and fitted labels use the space left beside the names.
   if (view.tape) {
