@@ -49,7 +49,7 @@ const inUse = new Set(); // "AIRPORT RUNWAY" for runway directions seen in use
 const known = new Map(); // hex -> the feed row behind its last prediction, so one the feed loses can be carried on (lost.js)
 const moves = new Map(); // hex -> its last few reports, for how it has been moving (motion.js)
 let selected = null; // hex of the aircraft picked in the list, on the map, or on the timeline
-let listedAt = 0; // when the list was last brought up to date
+const listed = new Map(); // row -> last trusted prediction and report, even if the next answer is stale
 let shareToken = '';
 let shared = ''; // added to the feed request while this session is being shared (share.js)
 let unshare = new AbortController(); // cancels a feed request that names a session no longer shared
@@ -397,7 +397,8 @@ function rework() {
 function forget() {
   newest = ++turns; // whatever is still on its way was asked for before this
   held = weather = shown = null;
-  lastData = listedAt = every = 0;
+  lastData = every = 0;
+  listed.clear();
   holding = false;
   anew = true;
   windows = [];
@@ -467,7 +468,9 @@ function list(el, items, now) {
     // moveBefore keeps keyboard focus on a row that changes place; browsers without it drop the focus.
     if (at !== li && li.isConnected && el.moveBefore) el.moveBefore(li, at);
     else if (at !== li) el.insertBefore(li, at);
-    fill(li, w, now);
+    const ac = feed.get(w.hex) ?? known.get(w.hex)?.ac ?? {};
+    listed.set(li, { w, ac });
+    fill(li, w, ac, now);
   });
   for (const li of old.values()) li.remove();
 }
@@ -499,10 +502,9 @@ function facts(dl, pairs) {
   pairs.forEach(([, v], i) => put(dl.children[i].lastChild, v));
 }
 
-function fill(li, w, now) {
+function fill(li, w, ac, now) {
   const set = (name, text) => put(li.querySelector(`.${name}`), text);
   pick(li);
-  const ac = feed.get(w.hex) ?? known.get(w.hex)?.ac ?? {};
   const drives = engine({ t: ac.t ?? w.t, category: ac.category ?? w.category });
   const icon = li.querySelector('.engine');
   const named = ENGINE_NAME[drives] ?? 'Engine unknown';
@@ -512,6 +514,12 @@ function fill(li, w, now) {
   if (li.dataset.hex === selected) facts(li.querySelector('.facts'), details(w, ac, now));
   set('flight', w.flight || w.hex);
   set('type', w.desc || w.t || '');
+  if (now == null) {
+    for (const name of ['when', 'lasts', 'sure']) set(name, '—');
+    set('doing', CLASS_NAME[w.category] ?? '');
+    set('loud', '');
+    return;
+  }
   set('loud', loudness(w));
   li.querySelector('.meter').style.setProperty('--lit', Math.min(8, Math.max(1, Math.ceil(w.margin / 3))));
   const kind = CLASS_NAME[w.category];
@@ -568,9 +576,11 @@ function render() {
   const failure = retry + (retry ? feedError.replace(' Retrying automatically.', '') : feedError);
   if (feedError) put($('feed'), failure);
   if (!state) {
+    for (const [li, { w, ac }] of listed) fill(li, w, ac, null);
     const waiting = !lastData && !feedError;
     // The request can work while the feed itself has fallen behind: that is not this device's fault.
     const why = feedError ? failure : 'The feed is running behind.';
+    put($('none'), '—');
     show(
       '',
       waiting ? 'Waiting' : 'No data',
@@ -665,7 +675,7 @@ function render() {
 
   // A row that changes place or list can lose keyboard focus: put it back on the same aircraft.
   const focused = document.activeElement.closest('.traffic li')?.dataset.hex;
-  listedAt = now;
+  listed.clear();
   list($('upcoming'), live, now);
   list($('ground'), taxiing, now);
   if (focused && !document.activeElement.closest('.traffic li')) document.querySelector(`.traffic li[data-hex="${focused}"] button`)?.focus();
@@ -725,12 +735,7 @@ document.querySelector('.traffic').addEventListener('click', (e) => {
 document.addEventListener('hfs:select', (e) => {
   selected = e.detail.hex;
   const box = document.querySelector('.traffic');
-  box.querySelectorAll('li').forEach(pick);
   render(); // fills in the details of the row just opened
-  // While the data is stale render() stops short of the list, so fill the row from what it last showed.
-  const li = box.querySelector(`li[data-hex="${selected}"]`);
-  const w = [...windows, ...taxiing].find((x) => x.hex === selected);
-  if (li && w && listedAt) fill(li, w, listedAt);
   // Beside the map the list scrolls inside its own box, so bring an aircraft picked on the map into view.
   if (box.scrollHeight > box.clientHeight) box.querySelector('.selected')?.scrollIntoView({ block: 'nearest' });
 });

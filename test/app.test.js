@@ -4,6 +4,47 @@ import { open, saved, sky, jet } from './fixtures/page.mjs';
 
 // What the page says over time, from app.js itself on a page with nothing real in it (fixtures/page.mjs).
 
+test('an empty list no longer promises eight quiet minutes on old data', async (t) => {
+  const page = await open(t, { saved: saved(), answer: () => sky() });
+  assert.match(page.$('none').textContent, /8 minutes/);
+  page.setClock(21_000);
+  await page.tick(1);
+  assert.equal(page.said().word, 'No data');
+  assert.equal(page.$('none').textContent, '—');
+});
+
+test('No data keeps the aircraft and open details without old times or confidence, until a fresh answer', async (t) => {
+  let answer = () => sky([jet(8)]);
+  const page = await open(t, { saved: saved(), answer: () => answer() });
+  const row = page.$('upcoming').children[0];
+  const value = (name) => row.querySelector('.' + name).textContent;
+  const facts = () => Object.fromEntries(row.querySelector('.facts').children.map((d) => [d.firstChild.textContent, d.lastChild.textContent]));
+  const select = (hex) => page.send('hfs:select', { hex });
+  await select(row.dataset.hex);
+  assert.match(value('sure'), /confidence/);
+  answer = () => sky();
+  await page.tick(5);
+  assert.match(value('doing'), /contact lost .* ago/);
+  answer = () => new Promise(() => {});
+  await page.tick(21);
+  assert.equal(page.said().word, 'No data');
+  assert.equal(page.$('upcoming').children[0], row);
+  assert.equal(value('flight'), 'TST1');
+  assert.equal(row.firstElementChild.getAttribute('aria-expanded'), 'true');
+  assert.deepEqual(['when', 'lasts', 'sure'].map(value), ['—', '—', '—']);
+  assert.doesNotMatch(value('doing'), /ago/);
+  assert.equal(facts().Audible, '—');
+  assert.equal(facts()['Contact lost'], '—');
+  assert.equal(facts()['From set'], '—');
+  await select(null);
+  await select(row.dataset.hex);
+  assert.equal(facts().Audible, '—');
+  answer = () => sky([jet(8)]);
+  await page.tick(4);
+  assert.match(value('sure'), /confidence/);
+  assert.match(facts().Audible, / to /);
+});
+
 // A public server's answers: one kept for 10 s, and its age and what is left of it as each request comes.
 const cached = (rows, every = 10) => {
   let hit = null;
