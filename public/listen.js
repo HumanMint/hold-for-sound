@@ -17,7 +17,7 @@
 import { BINS } from './hear.js';
 import { createCore } from './listen-core.js';
 import { easeOut, morph } from './map-geo.js';
-import { levelLines, labelSpace, layout, LOW, curve, UNCHANGED, heardOver, levelY, pitchY, shade, rowBins, ticks, levelAt, runs, held, series, place, untrimmed, createClock, say, PROBLEMS, explain, recap, fittedLines, fitLabel, triedLines } from './listen-view.js';
+import { pitchKey, levelLines, labelSpace, layout, LOW, curve, UNCHANGED, heardOver, levelY, pitchY, shade, rowBins, ticks, levelAt, runs, held, series, place, untrimmed, createClock, say, PROBLEMS, explain, recap, fittedLines, fitLabel, triedLines } from './listen-view.js';
 
 const box = document.getElementById('listen');
 const put = (el, text) => {
@@ -201,7 +201,7 @@ function build() {
     <div class="say" role="status"><p class="head"></p><p class="body"></p></div>
     <div class="chart"><canvas role="img" aria-label="Timeline. Before now: what the microphone heard. After now: when each aircraft is predicted to be audible, and how loud. The list of aircraft gives the same as text."></canvas></div>
     <ul class="key">
-      <li class="mic"><i class="k-heard"></i>Heard, by pitch</li>
+      <li class="mic"><i class="k-heard"></i>${pitchKey}</li>
       <li class="mic"><i class="k-level"></i><span class="k-heard-as"></span></li>
       <li><i class="k-pred"></i>Predicted loudness</li>
       <li><i class="k-hold"></i>Hold</li>

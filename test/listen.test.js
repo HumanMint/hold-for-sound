@@ -5,7 +5,7 @@ import { predict } from '../public/predict.js';
 import { createEar, BINS, FMIN, FMAX } from '../public/hear.js';
 import { tune } from '../public/tune.js';
 import { morph, easeOut } from '../public/map-geo.js';
-import { levelLines, labelSpace, layout, LOW, HIGH, curve, UNCHANGED, overOf, heardOver, levelY, pitchY, shade, rowBins, ticks, createForecast, levelAt, runs, audible, held, series, place, untrimmed, createClock, say, PROBLEMS, explain, recap, notable, siteKey, file, restore, SCALE, sameTuning, fittedLines, fitLabel, triedLines } from '../public/listen-view.js';
+import { pitchKey, levelLines, labelSpace, layout, LOW, HIGH, curve, UNCHANGED, overOf, heardOver, levelY, pitchY, shade, rowBins, ticks, createForecast, levelAt, runs, audible, held, series, place, untrimmed, createClock, say, PROBLEMS, explain, recap, notable, siteKey, file, restore, SCALE, sameTuning, fittedLines, fitLabel, triedLines } from '../public/listen-view.js';
 
 // The parts of the listening panel that need no page. What the canvas looks like is checked by eye.
 
@@ -49,6 +49,14 @@ test('the timeline fills whatever height the page gives it', () => {
   assert.ok(layout(532, true, 15, 330).pitch.h > layout(532, true, 15, 243).pitch.h, 'while listening, more height is more spectrogram');
   assert.ok(layout(532, false, 15, 330).level.h > layout(532, false, 15, 243).level.h, 'otherwise it is more loudness band');
   assert.deepEqual(layout(719, true, 15, layout(719, true).height), layout(719, true), 'given the height it would choose, it is the same timeline');
+});
+
+test('the pitch key names both ends of the shading scale over background', () => {
+  assert.equal(pitchKey, 'Pitch · 2–26 dB over background');
+  const [low, high] = pitchKey.match(/\d+/g).map(Number);
+  assert.equal(shade(low), 0);
+  assert.ok(shade(low + 0.1) > 0 && shade(high - 0.1) < 1);
+  assert.equal(shade(high), 1);
 });
 
 test('pitch and loudness land where the axes say', () => {
