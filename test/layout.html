@@ -1,0 +1,98 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Phone layout</title>
+<!-- Open this file to check the page styles at several widths. No feed or session is needed. -->
+<p id="result">Checking…</p>
+<iframe title="Page" width="360" height="740"></iframe>
+<script>
+const frame = document.querySelector('iframe');
+const result = document.querySelector('#result');
+const check = (ok, message) => {
+  if (ok) return;
+  result.textContent = message;
+  throw new Error(message);
+};
+frame.onload = async () => {
+  const doc = frame.contentDocument;
+  const root = doc.documentElement;
+  const find = (s) => doc.querySelector(s);
+  const rect = (s) => find(s).getBoundingClientRect();
+  const next = () => new Promise((done) => requestAnimationFrame(done));
+  await doc.fonts.ready;
+  for (const width of [360, 820]) {
+    frame.width = width;
+    const mark = find('#marks button');
+    const colour = () => getComputedStyle(mark).backgroundColor;
+    const before = colour();
+    mark.dataset.done = '';
+    check(colour() !== before, 'A press must fill the mark button');
+    delete mark.dataset.done;
+  }
+  find('#marks').hidden = true;
+  for (const width of [844, 740]) {
+    frame.width = width;
+    frame.height = 360;
+    const dialog = find('#settings');
+    dialog.showModal();
+    dialog.scrollTop = dialog.scrollHeight;
+    check(rect('#close-settings').top >= 0 && rect('#close-settings').bottom <= 360, 'Close scrolled away');
+    dialog.close();
+  }
+  frame.height = 740;
+  for (const width of [320, 358, 360, 390, 394, 430]) for (const zoom of [1, 1.25, 1.5, 2]) {
+    frame.width = width;
+    root.style.zoom = zoom;
+    // Lay out the frame, measure the new banner, then let its type settle.
+    for (let i = 0; i < 3; i++) await next();
+    check(rect('#map').right <= width, 'Map wider than the page');
+    let height;
+    for (const [state, word, count] of [['soon', 'Heads up', '0:58'], ['clear', 'Clear', '8:00+'], ['hold', 'Hold', ''], ['', "Didn't load", '']]) {
+      find('#status').className = state;
+      find('#status').toggleAttribute('data-stale', !state);
+      root.toggleAttribute('data-started', !!state);
+      find('#word').textContent = word;
+      find('#count').textContent = count;
+      height ??= rect('#status').height;
+      check(height === rect('#status').height, 'Banner height changed');
+      check(rect('.readout').right <= rect('#status').right, word + ' ran off the banner at ' + width + 'px, zoom ' + zoom);
+      if (!state) check(rect('#then').height > 0, 'Reload instruction hidden');
+    }
+  }
+  frame.width = 360;
+  root.style.zoom = 1;
+  root.dataset.started = '';
+  for (const size of [24, 32]) for (const open of [false, true]) {
+    root.style.fontSize = size + 'px';
+    find('.rows li').classList.toggle('selected', open);
+    check(root.scrollWidth <= 360, 'Large text widened the page');
+    for (const s of ['.who', '.when', '.sure', ...(open ? ['dd'] : [])]) {
+      const el = find(s);
+      check(el.scrollWidth <= el.clientWidth && rect(s).right <= 360, s + ' cut off');
+      const range = doc.createRange();
+      range.selectNodeContents(el);
+      check(range.getClientRects().length === 1, s + ' split across lines');
+    }
+  }
+  result.textContent = 'Passed';
+};
+frame.srcdoc = `<!doctype html><html data-started>
+<link rel="stylesheet" href="../public/theme.css">
+<link rel="stylesheet" href="../public/page.css">
+<link rel="stylesheet" href="../public/share.css">
+<body>
+<div class="actions"><div id="marks"><button>Quiet now</button></div></div>
+<dialog class="setup-dialog" id="settings"><div class="dialog-heading"><button id="close-settings">Close</button></div><div style="height: 60rem"></div></dialog>
+<main>
+  <section id="status" class="soon">
+    <p class="readout"><span class="state"><span class="lamp"></span><span id="word">Heads up</span></span><span id="count">0:58</span></p>
+    <div class="notes"><p id="then">Reload the page.</p></div>
+  </section>
+  <section id="map"></section>
+  <section class="traffic"><ol class="rows"><li>
+    <button><span class="when">0:58</span><span class="lasts">for 0:24</span><span class="who">UAL1169</span><span class="heard"><span class="sure">confidence</span></span></button>
+    <dl class="facts"><div><dt>Vertical rate</dt><dd>Descending</dd></div></dl>
+  </li></ol></section>
+  <ul id="log"><li><time>12:34:56</time><span>UAL1169</span></li></ul>
+</main>
+<script src="../public/boot.js"><\/script>`;
+</script>
