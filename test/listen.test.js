@@ -2,10 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { predict } from '../public/predict.js';
-import { BINS, FMIN, FMAX } from '../public/hear.js';
+import { createEar, BINS, FMIN, FMAX } from '../public/hear.js';
 import { tune } from '../public/tune.js';
 import { morph, easeOut } from '../public/map-geo.js';
-import { layout, LOW, HIGH, curve, UNCHANGED, overOf, heardOver, levelY, pitchY, shade, rowBins, ticks, createForecast, levelAt, runs, audible, held, series, place, untrimmed, createClock, say, PROBLEMS, explain, recap, notable, siteKey, file, restore, SCALE, sameTuning, fittedLines, fitLabel, triedLines } from '../public/listen-view.js';
+import { pitchKey, levelLines, labelSpace, layout, LOW, HIGH, curve, UNCHANGED, overOf, heardOver, levelY, pitchY, shade, rowBins, ticks, createForecast, levelAt, runs, audible, held, series, place, untrimmed, createClock, say, PROBLEMS, explain, recap, notable, siteKey, file, restore, SCALE, sameTuning, fittedLines, fitLabel, triedLines } from '../public/listen-view.js';
 
 // The parts of the listening panel that need no page. What the canvas looks like is checked by eye.
 
@@ -49,6 +49,14 @@ test('the timeline fills whatever height the page gives it', () => {
   assert.ok(layout(532, true, 15, 330).pitch.h > layout(532, true, 15, 243).pitch.h, 'while listening, more height is more spectrogram');
   assert.ok(layout(532, false, 15, 330).level.h > layout(532, false, 15, 243).level.h, 'otherwise it is more loudness band');
   assert.deepEqual(layout(719, true, 15, layout(719, true).height), layout(719, true), 'given the height it would choose, it is the same timeline');
+});
+
+test('the pitch key names both ends of the shading scale over background', () => {
+  assert.equal(pitchKey, 'Pitch · 2–26 dB over background');
+  const [low, high] = pitchKey.match(/\d+/g).map(Number);
+  assert.equal(shade(low), 0);
+  assert.ok(shade(low + 0.1) > 0 && shade(high - 0.1) < 1);
+  assert.equal(shade(high), 1);
 });
 
 test('pitch and loudness land where the axes say', () => {
@@ -266,6 +274,38 @@ test('the stretches predicted audible are the ones the banner counts down to', (
   assert.deepEqual(runs(swell, START, START + 60_000, 70), []);
 });
 
+test('readings give A-weighted input, background and rise to a tenth of a decibel', () => {
+  const ear = createEar({ sampleRate: 48000 });
+  const none = ['Input (A-weighted dBFS) —', 'Background (A-weighted dBFS) —', 'Rise (dB) —'];
+  assert.deepEqual(levelLines(ear.status()), none);
+  const tone = Float32Array.from({ length: 48000 }, (_, i) => 0.1 * Math.sin(2 * Math.PI * i / 48));
+  for (let s = 1; s <= 25; s++) ear.push(tone, START + s * 1000);
+  // A 1 kHz sine at a tenth of full scale has a mean square of 0.005, or −23.0 dBFS.
+  assert.deepEqual(levelLines(ear.status()), ['Input (A-weighted dBFS) −23.0', 'Background (A-weighted dBFS) −23.0', 'Rise (dB) 0.0']);
+  const louder = tone.map((v) => 2 * v);
+  for (let s = 26; s <= 33; s++) ear.push(louder, START + s * 1000);
+  assert.deepEqual(levelLines(ear.status()), ['Input (A-weighted dBFS) −17.0', 'Background (A-weighted dBFS) −23.0', 'Rise (dB) +6.0']);
+  assert.deepEqual(levelLines({ ...ear.status(), signal: false }), none);
+  assert.deepEqual(levelLines({ ...ear.status(), clipping: true }), none);
+});
+
+test('timeline labels stay whole and clear of other words and visible peaks', () => {
+  const tablet = labelSpace(607, 287, 21, 1);
+  assert.equal(tablet.take(246, 12.5, 61), 246);
+  assert.equal(tablet.take(209, 20, 203), null, 'the fitted curve label would cover the name');
+  assert.equal(tablet.take(209, 42, 203), 209);
+  assert.equal(tablet.take(11, 54.5, 61), 11);
+  assert.equal(tablet.take(9, 63.5, 39), null, '1 kHz would cover another name');
+
+  const phone = labelSpace(311, 222, 21, 1);
+  phone.peaks([[190, 203], [261, 195], [270, 206], [300, 190]]);
+  assert.equal(phone.take(213, 194.5, 94), null, 'the warning level would hide the approaching peak');
+  assert.equal(phone.take(112, 162.5, 203), 105, 'the time of the last data stays inside the right edge');
+  assert.equal(phone.take(10, 12, 310), null, 'no room even at the left edge');
+  assert.equal(phone.take(10, 4, 40), null, 'no partial row above the chart');
+  assert.equal(phone.take(10, 220, 40), null, 'no partial row over the rail');
+});
+
 test('names keep to their rows as the timeline slides, and never touch', () => {
   const items = [{ hex: 'a', x: 100, w: 60 }, { hex: 'b', x: 130, w: 60 }, { hex: 'c', x: 150, w: 60 }, { hex: 'd', x: 400, w: 60 }];
   const rows = place(items, 2);
@@ -333,6 +373,7 @@ test('what is heard is said in words that change only with the facts', () => {
   const body = (s, stale = false) => say({ status: s, name, stale })[1];
   assert.deepEqual(say({ status: status([], false), name }), ['Learning the background', 'About 20 seconds.']);
   assert.deepEqual(say({ status: status([]), name }), ['Quiet', '']);
+  assert.deepEqual(say({ status: { clipping: true, ready: false }, name }), ['Input clipping', 'Lower the input level.']);
   assert.deepEqual(say({ status: status([heardAs('bbb222', 'doppler')]), name }), ['Hearing N123AB', 'Matched by pitch.']);
   assert.deepEqual(say({ status: status([heardAs('bbb222', 'doppler'), heardAs('aaa111', 'doppler')]), name }), ['Hearing N123AB and UAL12', 'Matched by pitch.']);
   assert.deepEqual(say({ status: status([heardAs('aaa111', 'envelope', ['aaa111'])]), name }), ['Hearing UAL12', 'Matched by loudness.']);
@@ -344,9 +385,12 @@ test('what is heard is said in words that change only with the facts', () => {
   // whatever else is passed in, such as a note of how it was named a second ago.
   const withdrawn = status([heardAs(null, 'level', ['bbb222'])]);
   for (const was of ['envelope', 'doppler']) {
-    assert.deepEqual(say({ status: withdrawn, name, matched: new Map([['bbb222', was]]) }), ['Aircraft noise', 'Probably N123AB.']);
+    assert.deepEqual(say({ status: withdrawn, name, matched: new Map([['bbb222', was]]) }), ['Unmatched noise', 'Could be N123AB.']);
   }
-  assert.equal(body(status([heardAs(null, 'level', ['aaa111'])])), 'Probably UAL12.');
+  assert.deepEqual(say({ status: status([{ ...heardAs(null, 'level', ['aaa111']), hum: true }]), name }), ['Steady noise', '']);
+  assert.deepEqual(say({ status: status([{ ...heardAs(null, 'level'), hum: true }]), name }), ['Unexplained noise', 'No tracked aircraft fits it.']);
+  assert.equal(body(status([heardAs(null, 'level', ['aaa111'])])), 'Could be UAL12.');
+  assert.equal(head(status([heardAs(null, 'level', ['aaa111', 'ccc333'])])), 'Unmatched noise');
   assert.equal(body(status([heardAs(null, 'level', ['aaa111', 'ccc333'])])), 'Could be UAL12 or DAL9.');
   assert.equal(body(status([heardAs(null, 'level', ['aaa111', 'bbb222', 'ccc333', 'd', 'e'])])), 'Could be UAL12, N123AB, DAL9 or 2 more.');
   // Noise with no candidate: said plainly, and never as an aircraft.

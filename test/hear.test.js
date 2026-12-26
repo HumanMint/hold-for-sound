@@ -60,6 +60,90 @@ function named({ at = [], each, ...run }) {
 }
 const aircraftNamed = (seconds) => Object.keys(seconds).filter((key) => !key.startsWith('null/'));
 
+for (const repeat of [false, true]) {
+  test(`${repeat ? 'a clap every ten seconds for three minutes' : 'one clap'} keeps the learned background`, () => {
+    const ear = createEar({ sampleRate: RATE });
+    const room = createSynth({ sampleRate: RATE, background: 50 });
+    ear.push(room.render([], START, START, 60), START + 60_000);
+    const { background } = ear.status();
+    for (let s = 60; s < (repeat ? 240 : 90); s += 10) {
+      const at = START + s * 1000;
+      const pcm = room.render([], at, at, 10);
+      if (s === 60 || repeat) pcm.fill(1, 100, 140);
+      for (let i = 0; i < 100; i++) {
+        const columns = ear.push(pcm.subarray(i * RATE / 10, (i + 1) * RATE / 10), at + (i + 1) * 100);
+        const status = ear.status();
+        assert.ok(status.ready && Math.abs(status.background - background) <= 0.5);
+        assert.equal(!!status.clipping, (s === 60 || repeat) && i < 30);
+        assert.ok(!status.noise && !status.heard.length && status.rise < 3);
+        if (s === 60 || repeat) {
+          if (i < 3) assert.equal(columns.length, 0, 'the first window needs a quarter second of fresh sound');
+          if (i === 3) assert.equal(columns[0].at, at + 225, 'centred 125 ms after the missing block');
+        }
+      }
+    }
+    assert.deepEqual(ear.observations(), []);
+  });
+}
+
+test('short claps during warmup leave clean seconds to learn from', () => {
+  const ear = createEar({ sampleRate: RATE });
+  const room = createSynth({ sampleRate: RATE, background: 50 });
+  for (let s = 0; s < 30; s++) {
+    const at = START + s * 1000;
+    const pcm = room.render([], at, at, 1);
+    if (s % 10 === 0) pcm.fill(1, 100, 140);
+    ear.push(pcm, at + 1000);
+    if (s < 20) assert.ok(!ear.status().ready);
+  }
+  assert.ok(ear.status().ready && Math.abs(ear.status().background + 50) <= 0.5);
+});
+
+test('sustained clipping invalidates a learned background and only clean sound replaces it', () => {
+  const ear = createEar({ sampleRate: RATE });
+  const room = createSynth({ sampleRate: RATE, background: 50 });
+  ear.push(room.render([], START, START, 60), START + 60_000);
+  const clipped = new Float32Array(RATE / 10).fill(1);
+  for (let i = 1; i <= 300; i++) {
+    ear.push(clipped, START + 60_000 + i * 100);
+    assert.equal(ear.status().clipping, true);
+    assert.equal(ear.status().ready, i < 60);
+    if (i >= 60) assert.equal(ear.status().background, null);
+  }
+  const quieter = createSynth({ sampleRate: RATE, background: 35 });
+  ear.push(quieter.render([], START, START + 90_000, 21), START + 111_000);
+  assert.ok(ear.status().ready && Math.abs(ear.status().background + 65) <= 0.5);
+});
+
+test('clipping from the start cannot become the background, and the warning lasts three clean seconds', () => {
+  const ear = createEar({ sampleRate: RATE });
+  const clipped = Float32Array.from({ length: RATE }, (_, i) => Math.min(32767 / 32768, Math.max(-1, 2 * Math.sin(i * Math.PI / 8))));
+  const clean = Float32Array.from(clipped, (v) => v / 10);
+  for (let s = 1; s <= 30; s++) ear.push(clipped, START + s * 1000);
+  assert.equal(ear.status().clipping, true);
+  assert.equal(ear.status().ready, false);
+  assert.equal(ear.status().background, null);
+  assert.deepEqual(ear.observations(), []);
+  for (let s = 31; s <= 32; s++) ear.push(clean, START + s * 1000);
+  assert.equal(ear.status().clipping, true);
+  ear.push(clean, START + 33_000);
+  assert.ok(!ear.status().clipping);
+  for (let s = 34; s <= 52; s++) ear.push(clean, START + s * 1000);
+  assert.ok(ear.status().ready && ear.status().background < -20);
+});
+
+test('a clean loud tone and a stray full-scale sample do not clip, even across blocks', () => {
+  const ear = createEar({ sampleRate: RATE });
+  const clean = Float32Array.from({ length: RATE }, (_, i) => 0.9999 * Math.sin(i * Math.PI / 8));
+  clean[0] = 1;
+  for (let s = 1; s <= 22; s++) ear.push(clean, START + s * 1000);
+  assert.ok(ear.status().ready && !ear.status().clipping);
+  ear.push(Float32Array.of(32767 / 32768), START + 22_000 + 1000 / RATE);
+  assert.ok(!ear.status().clipping);
+  ear.push(Float32Array.of(32767 / 32768), START + 22_000 + 2000 / RATE);
+  assert.equal(ear.status().clipping, true);
+});
+
 test('a tone lands in the right bin at the right level, at any sample rate and block size', () => {
   for (const sampleRate of [16000, 44100, 48000]) {
     const pcm = Float32Array.from({ length: 2.05 * sampleRate }, (_, i) => 0.5 * Math.sin((2 * Math.PI * 440 * i) / sampleRate));
@@ -125,7 +209,8 @@ test('a propeller aircraft is picked out of three candidates by its Doppler curv
 
 test('a steady hum with harmonics is not pinned on any aircraft', () => {
   // The hum starts after the background is learned, while three silent aircraft pass with changing Doppler.
-  const { seconds, observations } = named({ seconds: 115, feed: [prop, behind, beside], sounding: [], synth: { hum: { hz: 60, db: 50, from: START + 30_000 } } });
+  const { seconds, observations, statuses } = named({ at: [60], seconds: 115, feed: [prop, behind, beside], sounding: [], synth: { hum: { hz: 60, db: 50, from: START + 30_000 } } });
+  assert.equal(statuses[60].heard[0].hum, true);
   assert.deepEqual(aircraftNamed(seconds), []);
   assert.ok(seconds['null/level'] > 30, 'it is heard as noise, just not as one of them');
   assert.deepEqual(remember([], observations), [], 'and nothing is learned from those passes');
@@ -135,6 +220,21 @@ const jet = plane({ hex: 'jet001', category: 'A3', track: 90, kt: 250, ft: 3000,
 const lookalike = plane({ hex: 'jet002', category: 'A3', track: 90, kt: 250, ft: 3000, over: 57, north: 400 });
 const loud50 = { seconds: 100, floor: 60, synth: { background: 50 } };
 const quietJets = (over) => over.map((s) => plane({ hex: `jet${s}`, category: 'A3', track: s, kt: 250, ft: 3000, over: s }));
+
+test('a clipped pass can be heard again from clean sound but is never measured', () => {
+  for (const aircraft of [jet, prop]) {
+    const { statuses, observations } = named({
+      ...loud50, seconds: 135, feed: [aircraft], at: [56, 59, 60, 70],
+      add(pcm, s) { if (s === 55) pcm.fill(1, 100, 140); },
+    });
+    assert.ok(statuses[56].clipping && statuses[56].ready);
+    assert.deepEqual(statuses[56].heard, []);
+    assert.ok(!statuses[59].clipping && statuses[59].heard.length, 'the continuing noise is not quiet');
+    assert.ok(statuses[60].heard.length);
+    if (aircraft === prop) assert.ok(statuses[70].heard.some((h) => h.how === 'doppler' && h.hex === 'a1b2c3'));
+    assert.deepEqual(observations, []);
+  }
+});
 
 test('a jet with no tones is heard by its swell, and named only when one candidate explains it', () => {
   const alone = named({ ...loud50, feed: [jet] });

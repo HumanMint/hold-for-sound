@@ -77,6 +77,7 @@ export function createCore({ load, save, send, clock = Date.now, changed = () =>
   const heard = []; // { at, rise } once a second: how far the sound was above the background
   const tones = new Map(); // hex -> { hz: [...], fundamental, confidence }: aircraft matched by pitch
   let seenAt = null; // `at` of the last engine status dealt with
+  let clipping = false;
   const since = []; // the spectrogram columns not yet given to report(): it gets a second of them at a time
   let last = null; // the last pass worth a sentence
   const guessed = new Map(); // hex -> [[from, to], ...]: the stretches in which its track was an estimate (`lost`). The last `to` is Infinity until it is reported again
@@ -117,6 +118,7 @@ export function createCore({ load, save, send, clock = Date.now, changed = () =>
     fitted = [];
     tones.clear();
     seenAt = null;
+    clipping = false;
     since.length = 0;
   }
   // And nothing heard before, either.
@@ -237,16 +239,23 @@ export function createCore({ load, save, send, clock = Date.now, changed = () =>
       sync(demo);
     },
 
-    hear(pcm, endMs) {
+    hear(pcm, endMs, clipped) {
       const old = gate();
-      const columns = ear.push(pcm, endMs);
-      since.push(...columns);
+      const columns = ear.push(pcm, endMs, source === 'demo' ? false : clipped);
       const s = ear.status();
-      if (s.at === seenAt) return columns;
+      if (clipping !== !!s.clipping) {
+        clipping = !!s.clipping;
+        if (clipping) clearQuiet();
+        changed();
+      }
+      // A fresh quarter-second window after each clip, even if the warning is still showing.
+      if (s.clipping && columns[0]?.at - since.at(-1)?.at >= 250) since.length = 0;
+      since.push(...columns);
+      if (s.at == null || s.at === seenAt) return columns;
       seenAt = s.at;
       send('hfs:audibility', { at: s.at, hexes: unheard(quiet, feed?.windows ?? [], clock(), { status: s, demo: source === 'demo', stale: old }) });
       // The engine's level is smoothed over 6 s, so it describes the moment 3 s before.
-      if (s.ready) heard.push({ at: s.at - 3000, rise: s.rise });
+      if (s.ready && !s.clipping) heard.push({ at: s.at - 3000, rise: s.rise });
       while (heard[0]?.at < s.at - 240_000) heard.shift();
       // The tones from the second the engine was surest of them, which is the set it files with the pass.
       for (const h of s.heard) if (h.how === 'doppler' && h.confidence > (tones.get(h.hex)?.confidence ?? 0)) tones.set(h.hex, { hz: h.tones, fundamental: h.fundamental, confidence: h.confidence });

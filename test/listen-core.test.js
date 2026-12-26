@@ -724,6 +724,67 @@ test('mute, background reset, changed environment and stale flight data remove q
   }
 });
 
+test('repeated clips leave only one fresh second of spectrogram in the next report', () => {
+  let now = START;
+  const reports = [];
+  const core = createCore({ clock: () => now, load: () => null, save() {}, send() {}, report: (r) => reports.push(r) });
+  core.begin('mic', RATE);
+  const room = quiet();
+  for (let i = 0; i < 135; i++) {
+    const pcm = room.render([], now, now, 0.1);
+    const clipped = i < 120 && i % 6 === 0;
+    if (clipped) pcm.fill(1, 0, 40);
+    core.hear(pcm, now += 100, clipped);
+  }
+  assert.equal(reports.length, 1);
+  assert.deepEqual(reports[0].columns.map((c) => c.at - START), Array.from({ length: 8 }, (_, i) => 11625 + 125 * i));
+});
+
+test('clipping cancels quiet helicopter evidence and discards the pass being measured', () => {
+  const r = rig({ slider: 60 });
+  r.windows = [{ hex: 'rotor1', category: 'A7', start: START, end: START + 180_000 }];
+  r.poll();
+  r.core.begin('mic', RATE);
+  r.listen(50, quiet());
+  assert.deepEqual(r.audibility.hexes, ['rotor1']);
+  r.core.hear(new Float32Array(128).fill(1), START + 50_008);
+  assert.deepEqual(r.audibility.hexes, []);
+  assert.equal(r.warning(r.windows).state, 'hold');
+  r.listen(20, quiet());
+  assert.deepEqual(r.audibility.hexes, [], 'the warning seconds do not count as quiet');
+  r.listen(5, quiet());
+  assert.deepEqual(r.audibility.hexes, ['rotor1'], 'twenty fresh quiet seconds count again');
+
+  const pass = rig({ slider: 60 });
+  pass.traffic = [jet];
+  pass.poll();
+  pass.core.begin('mic', RATE);
+  const voice = quiet();
+  pass.listen(65, voice);
+  pass.core.hear(new Float32Array(128).fill(-1), START + 65_008);
+  pass.listen(50, voice);
+  assert.deepEqual(pass.core.list, []);
+});
+
+test('hold history belongs to the set and mic place and survives starting and stopping listening', () => {
+  const r = rig();
+  r.poll();
+  r.core.forecast.hold(true, START);
+  r.core.begin('mic', RATE);
+  r.core.forecast.hold(false, START + 5000);
+  r.core.stop();
+  r.poll();
+  assert.deepEqual(r.core.forecast.banner, [[START, START + 5000]]);
+  r.pg.setEnv('indoors');
+  r.poll();
+  assert.deepEqual(r.core.forecast.banner, []);
+  r.core.forecast.hold(true, START + 6000);
+  assert.deepEqual(r.core.forecast.banner, [[START + 6000, null]]);
+  r.pg.setSite(B);
+  r.poll();
+  assert.deepEqual(r.core.forecast.banner, []);
+});
+
 test('one helicopter leaving keeps the evidence gathered for another', () => {
   const r = rig();
   const a = { hex: 'rotor1', category: 'A7', start: START, end: START + 180_000 };

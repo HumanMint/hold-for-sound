@@ -61,7 +61,10 @@ export const pitchY = (hz, band) => band.y + band.h * (1 - (48 * Math.log2(hz / 
 
 // How dark the spectrogram is drawn, 0 to 1, for a bin `above` dB over its usual level. Under 2 dB is
 // the background's own flicker; 26 dB over is as loud as anything gets.
-export const shade = (above) => clamp((above - 2) / 24);
+const FAINT = 2;
+const STRONG = 26;
+export const shade = (above) => clamp((above - FAINT) / (STRONG - FAINT));
+export const pitchKey = `Pitch · ${FAINT}–${STRONG} dB over background`;
 
 // Which spectrogram bins each of `rows` pixel rows shows, top row (highest pitch) first, as [from, to)
 // pairs. With fewer rows than bins a row takes the strongest of its bins, so a thin tone is not lost.
@@ -103,9 +106,17 @@ const KEEP = 300_000; // ms of the past kept
 // track's pitch over time, not its level; use the engine's if it grows a level() beside curve().
 export function createForecast() {
   const planes = new Map();
+  const banner = []; // Holds at this set and mic place, with a null end while still holding.
   let before = null; // when the update before this one was
   return {
     planes,
+    banner,
+    hold(on, at) {
+      const open = banner.at(-1)?.[1] === null;
+      if (on && !open) banner.push([at, null]);
+      else if (!on && open) banner.at(-1)[1] = at;
+      if (banner.length > 60) banner.shift();
+    },
     update({ at, tracks }) {
       for (const w of tracks) {
         let plane = planes.get(w.hex);
@@ -268,6 +279,16 @@ export function fitLabel(c, now) {
   return out.join(' · ');
 }
 
+export function levelLines(status) {
+  const s = status?.signal && !status.clipping ? status : {};
+  const value = (db) => Number.isFinite(db) ? signed(db) : '—';
+  return [
+    `Input (A-weighted dBFS) ${value(s.level)}`,
+    `Background (A-weighted dBFS) ${value(s.ready ? s.background : null)}`,
+    `Rise (dB) ${value(s.ready ? s.rise : null)}`,
+  ];
+}
+
 // Why an expected aircraft was or was not matched, one line each, loudest first: its name, how much
 // its pitch is bending, what the tone search made of it (hear.js `tried`) and, if a heard curve was
 // tried against it, what that made of it. At most `most` lines.
@@ -285,6 +306,30 @@ export function triedLines(status, name, most = 4) {
     if (t) parts.push(t.why === null ? `curve ${signed(t.offset)} s` : t.why === 'time' ? `curve: ${signed(t.offset)} s off` : CURVE[t.why]);
     return parts.join(' · ');
   });
+}
+
+// All labels share the same space. Reserve each plate as it is drawn, including
+// its padding. A smaller y is a higher peak, including on a curve still coming in.
+export function labelSpace(width, bottom, row, scale) {
+  const used = [];
+  const pad = 3 * scale;
+  return {
+    peaks(line) {
+      for (let i = 0; i < line.length; i++) {
+        const [x, y] = line[i];
+        if (y > line[i - 1]?.[1] || y > line[i + 1]?.[1]) continue;
+        used.push({ left: x - pad, right: x + pad, top: y - pad, bottom: y + pad });
+      }
+    },
+    take(x, y, w) {
+      const left = Math.max(Math.ceil(pad), Math.min(Math.round(x), Math.floor(width - w - pad)));
+      const top = Math.round(y - row / 2);
+      if (left + w + pad > width || top < 0 || top + row > bottom) return null;
+      if (used.some((p) => left - pad < p.right && left + w + pad > p.left && top < p.bottom && top + row > p.top)) return null;
+      used.push({ left: left - pad, right: left + w + pad, top, bottom: top + row });
+      return left;
+    },
+  };
 }
 
 // Which row each aircraft's name goes on so that none touch: Map hex -> row. `items` are
@@ -354,11 +399,11 @@ const or = list('disjunction');
 // What is being heard, as [headline, a few words more]. `status` is the engine's, `name` gives an
 // aircraft's name for its hex, and `stale` is true when flight data has stopped. Only what the engine
 // says now decides the words: an aircraft it named a moment ago is not named any longer once it
-// reports plain noise, because noise that follows a match may be something else. (It can only pin
-// tones on an aircraft while its pitch is bending, so a propeller aircraft is "probably" before and
-// after that.) The words only change when the facts do. A headline is short enough for one line on a
+// reports plain noise, because noise that follows a match may be something else.
+// The words only change when the facts do. A headline is short enough for one line on a
 // phone, and what follows it for two: listen.css gives them that room and no more.
 export function say({ status, name, stale }) {
+  if (status.clipping) return ['Input clipping', 'Lower the input level.'];
   if (status.signal === false) return ['No microphone signal', 'Check it is not muted and the right input is chosen.'];
   if (!status.ready) return ['Learning the background', 'About 20 seconds.'];
   const { heard } = status;
@@ -368,10 +413,10 @@ export function say({ status, name, stale }) {
   if (tones.length) return [`Hearing ${and(tones.map((h) => name(h.hex)))}`, 'Matched by pitch.'];
   const [h] = heard;
   if (h.how === 'envelope') return [`Hearing ${name(h.hex)}`, 'Matched by loudness.'];
+  if (!h.candidates.length) return ['Unexplained noise', 'No tracked aircraft fits it.'];
+  if (h.hum) return ['Steady noise', ''];
   const who = h.candidates.map(name);
-  if (who.length > 1) return ['Aircraft noise', `Could be ${or(who.length > 3 ? [...who.slice(0, 3), `${who.length - 3} more`] : who)}.`];
-  if (who.length) return ['Aircraft noise', `Probably ${who[0]}.`];
-  return ['Unexplained noise', 'No tracked aircraft fits it.'];
+  return ['Unmatched noise', `Could be ${or(who.length > 3 ? [...who.slice(0, 3), `${who.length - 3} more`] : who)}.`];
 }
 
 // Why the microphone is not running, as [headline, what to do].
