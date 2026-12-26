@@ -612,7 +612,7 @@ function draw() {
       const text = s.plane.lost ? `${s.plane.name} (estimate)` : s.plane.name;
       const w = widthOf(text, s.chosen ? 700 : 500);
       const flip = s.x + w + 8 * k > W; // no room on the right: the name goes left of its pole
-      return { hex: s.plane.hex, s, text, x: flip ? s.x - w - 5 * k : s.x + 5 * k, w };
+      return { hex: s.plane.hex, chosen: s.chosen, s, text, x: flip ? s.x - w - 5 * k : s.x + 5 * k, w };
     });
   // While listening they keep to the rows above the spectrogram's own labels, and clear of the demo's mark.
   if (source === 'demo') flags.unshift({ hex: '', x: 6 * k, w: widthOf('Demo sound', 700) + 6 * k });

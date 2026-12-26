@@ -333,7 +333,7 @@ export function labelSpace(width, bottom, row, scale) {
 }
 
 // Which row each aircraft's name goes on so that none touch: Map hex -> row. `items` are
-// { hex, x, w } (left edge and width), most important first. `before` is the last answer: a name
+// { hex, x, w, chosen } (left edge and width), selected aircraft first. `before` is the last answer: a name
 // keeps its row as the timeline slides under it, and only moves up when a higher row has room to
 // spare, so two names that are nearly touching do not swap back and forth. A name that fits on no
 // row is left out.
@@ -343,7 +343,7 @@ export function place(items, rows, before = new Map(), gap = 8) {
   const fits = (row, it, room = gap) => !used[row].some((o) => it.x < o.x + o.w + room && o.x < it.x + it.w + room);
   const put = (row, it) => (used[row].push(it), placed.set(it.hex, row));
   for (const it of items) {
-    const was = before.get(it.hex);
+    const was = it.chosen ? used.findIndex((_, r) => fits(r, it)) : before.get(it.hex);
     if (!(was < rows)) continue;
     const row = used.findIndex((_, r) => (r < was ? fits(r, it, 4 * gap) : r === was && fits(r, it)));
     if (row >= 0) put(row, it);
