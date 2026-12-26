@@ -95,6 +95,10 @@ frame.onload = async () => {
   find('#count').textContent = '0:17';
   for (let i = 0; i < 3; i++) await next();
   check(rect('#count').right <= rect('#status').right, 'Countdown cut off on an upright tablet');
+  find('#marks').hidden = false;
+  check(rect('#where').width >= 120, 'Marks crowded out the set name');
+  check(rect('h1').bottom <= rect('#where').top, 'Set name covers the title');
+  check(rect('h1').right <= rect('.actions').left || rect('h1').bottom <= rect('.actions').top, 'Marks cover the title');
   result.textContent = 'Passed';
 };
 frame.srcdoc = `<!doctype html><html data-started>
@@ -102,7 +106,11 @@ frame.srcdoc = `<!doctype html><html data-started>
 <link rel="stylesheet" href="../public/page.css">
 <link rel="stylesheet" href="../public/share.css">
 <body>
-<div class="actions"><div id="marks"><button>Quiet now</button></div></div>
+<header>
+  <h1>Hold for Sound</h1>
+  <div class="set-summary"><span id="where">The set at the airport</span><span id="levels">Indoors, 35 dBA</span></div>
+  <div class="actions"><div id="marks"><button>I hear an aircraft</button><button>Quiet now</button></div><button class="icon"></button><button class="icon"></button></div>
+</header>
 <dialog class="setup-dialog" id="settings"><div class="dialog-heading">
   <div><p class="eyebrow">Location &amp; sound</p><h2>Set up your watch</h2></div><button id="close-settings">Close</button>
 </div><div style="height: 60rem"></div></dialog>
