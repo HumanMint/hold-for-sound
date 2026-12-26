@@ -205,6 +205,20 @@ for (const every of [10, 30, 60]) {
   });
 }
 
+test('selecting an aircraft after a clock setback cannot bring back an old Clear between ticks', async (t) => {
+  const page = await once(t, []);
+  await page.advance(22_100);
+  checkState(page, '', 'No data');
+  const asked = page.asked.length;
+  page.setClock(-11_000);
+  await page.send('hfs:select', { hex: 'aaa111' });
+  checkState(page, '', 'Waiting');
+  assert.equal(latest(page, 'update').dataAt, 0);
+  assert.equal(page.asked.length, asked);
+  await page.advance(900);
+  assert.equal(page.asked.length, asked + 1);
+});
+
 test('a redraw between two small clock changes cannot keep stale data clear', async (t) => {
   const page = await once(t, []);
   await page.advance(19_100);
