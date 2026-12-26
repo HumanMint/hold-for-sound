@@ -388,7 +388,7 @@ test('what is heard is said in words that change only with the facts', () => {
     assert.deepEqual(say({ status: withdrawn, name, matched: new Map([['bbb222', was]]) }), ['Unmatched noise', 'Could be N123AB.']);
   }
   assert.deepEqual(say({ status: status([{ ...heardAs(null, 'level', ['aaa111']), hum: true }]), name }), ['Steady noise', '']);
-  assert.deepEqual(say({ status: status([{ ...heardAs(null, 'level'), hum: true }]), name }), ['Unexplained noise', 'No tracked aircraft fits it.']);
+  assert.deepEqual(say({ status: status([{ ...heardAs(null, 'level'), hum: true }]), name }), ['Steady noise', '']);
   assert.equal(body(status([heardAs(null, 'level', ['aaa111'])])), 'Could be UAL12.');
   assert.equal(head(status([heardAs(null, 'level', ['aaa111', 'ccc333'])])), 'Unmatched noise');
   assert.equal(body(status([heardAs(null, 'level', ['aaa111', 'ccc333'])])), 'Could be UAL12 or DAL9.');

@@ -413,8 +413,8 @@ export function say({ status, name, stale }) {
   if (tones.length) return [`Hearing ${and(tones.map((h) => name(h.hex)))}`, 'Matched by pitch.'];
   const [h] = heard;
   if (h.how === 'envelope') return [`Hearing ${name(h.hex)}`, 'Matched by loudness.'];
-  if (!h.candidates.length) return ['Unexplained noise', 'No tracked aircraft fits it.'];
   if (h.hum) return ['Steady noise', ''];
+  if (!h.candidates.length) return ['Unexplained noise', 'No tracked aircraft fits it.'];
   const who = h.candidates.map(name);
   return ['Unmatched noise', `Could be ${or(who.length > 3 ? [...who.slice(0, 3), `${who.length - 3} more`] : who)}.`];
 }
