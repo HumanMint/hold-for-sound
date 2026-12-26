@@ -81,7 +81,7 @@ export function createCore({ load, save, send, clock = Date.now, changed = () =>
   function tell(sample) {
     const hexes = unheard(lasting, feed?.windows ?? [], clock(), sample).filter((hex) => read.hexes.includes(hex));
     hushed = hexes.length > 0;
-    send('hfs:audibility', { at: hushed ? read.at : clock(), hexes });
+    send('hfs:audibility', { at: read.at ?? clock(), hexes, plain: read.hexes });
   }
   function listened(at, sample) {
     read = { at, hexes: quiet(plain, feed?.windows ?? [], clock(), sample) };
