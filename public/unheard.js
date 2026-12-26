@@ -1,4 +1,4 @@
-// Quiet microphone evidence for this window only. Clipping breaks the quiet, not a sound already heard.
+// Quiet microphone evidence for this window only. A sound too loud for the input is a sound heard.
 // shortcut: 20 s of continuous listening and a 3 dB rise are uncalibrated; check more aircraft and inputs.
 export const UNHEARD_MS = 20_000;
 export const MIC_FRESH_MS = 2000;
@@ -10,8 +10,8 @@ export function unheard(known, windows, now, sample) {
   if (sample?.demo || sample?.stale) return [];
   const s = sample?.status;
   const fresh = s?.signal && s.at != null && now >= s.at && now - s.at <= MIC_FRESH_MS;
-  const sound = fresh && (s.rise >= 3 || s.noise || s.heard?.length);
-  const clean = fresh && s.ready && !s.clipping && Number.isFinite(s.rise);
+  const sound = s?.clipping || (fresh && (s.rise >= 3 || s.noise || s.heard?.length));
+  const clean = fresh && s.ready && Number.isFinite(s.rise);
   const out = [];
   for (const w of windows) {
     if (w.category !== 'A7' || w.end <= now) continue;

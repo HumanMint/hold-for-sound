@@ -64,6 +64,15 @@ test('clean sound counts during the clipping warning, even across a listening ga
   }
 });
 
+test('a clip counts as a sound heard in its own window only', () => {
+  const known = new Map();
+  run(known);
+  assert.deepEqual(unheard(known, [win], 21_000, sample(21_000, { at: null, ready: false, clipping: true })), []);
+  assert.deepEqual(run(known, 22_000, 90_000), []);
+  const next = [{ ...win, start: 100_000, end: 200_000 }];
+  assert.deepEqual(run(known, 100_000, 120_000, next), ['rotor1']);
+});
+
 test('the next window for the same helicopter inherits neither quiet nor sound', () => {
   for (const start of [72_450, 72_800]) for (const rise of [0, 4]) {
     const known = new Map();

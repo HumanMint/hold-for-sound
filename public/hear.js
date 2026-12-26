@@ -425,6 +425,7 @@ export function createEar({ sampleRate }) {
   let frames, ticks, cols, still, rises, event, up, down, sunk, state;
   let off = false; // the caller says the microphone is muted
   let was = null; // the background, in dB, it knew before it last started again
+  let most = Infinity; // the most the background can be, as power: what it was before lasting clipping
   // Whether an aircraft that goes unheard is evidence: only once this engine has heard one and measured
   // it, and not after the microphone has come back at least DROP dB quieter than it was (turned down,
   // covered, swapped) until it has heard one again. A page reopened with a covered or misrouted
@@ -437,6 +438,7 @@ export function createEar({ sampleRate }) {
     if (!keepBackground) {
       if (state?.ready) was = state.background;
       ticks = 0;
+      most = Infinity;
       still = []; // a column every 2 s for 4 min: each bin's usual level is the median of these
     }
     fill = frames = up = down = sunk = 0;
@@ -840,9 +842,12 @@ export function createEar({ sampleRate }) {
       return;
     }
     memory[ticks % MEMORY] = now;
-    const usual = quantile(memory, Math.min(ticks + 1, MEMORY), 0.2);
+    // Noise that went on through lasting clipping is not the background.
+    // shortcut: a place that did get louder meanwhile reads as noise for 5 min, as any new steady noise does.
+    if (ticks >= MEMORY) most = Infinity;
+    const usual = Math.min(quantile(memory, Math.min(ticks + 1, MEMORY), 0.2), most);
     const ready = ++ticks >= WARMUP;
-    const rise = ready ? dB(now + 1e-15) - dB(usual + 1e-15) : NaN;
+    const rise = ready || most < Infinity ? dB(now + 1e-15) - dB(usual + 1e-15) : NaN;
     // Far under the background it knew for 3 s: the microphone was turned down or covered, or the room
     // went quiet. Either way that background is no longer the one to measure against.
     // shortcut: a drop under DROP dB is only followed slowly, and for the minute that takes aircraft
@@ -1022,7 +1027,10 @@ export function createEar({ sampleRate }) {
         // shortcut: after a full level window without three clean seconds, the gain may have changed.
         if (start >= lastClip + LAG) clipStart = start;
         lastClip = endMs;
-        forget(endMs - clipStart < SMOOTH * HOP_S * 1000);
+        const lasting = endMs - clipStart >= SMOOTH * HOP_S * 1000;
+        const known = state.ready ? 10 ** (state.background / 10) : most;
+        forget(!lasting);
+        if (lasting) most = known;
         passes.clear();
         return [];
       }

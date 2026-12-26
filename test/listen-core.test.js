@@ -771,7 +771,7 @@ test('a helicopter window can grow while a clip leaves the microphone with no sa
   assert.equal(r.warning(r.windows).state, 'hold');
 });
 
-test('clipping cancels quiet helicopter evidence and discards the pass being measured', () => {
+test('a clip is a sound heard for as long as the helicopter is due, and discards the pass being measured', () => {
   const r = rig({ slider: 60 });
   r.windows = [{ hex: 'rotor1', category: 'A7', start: START, end: START + 180_000 }];
   r.poll();
@@ -781,10 +781,8 @@ test('clipping cancels quiet helicopter evidence and discards the pass being mea
   r.core.hear(new Float32Array(128).fill(1), START + 50_008);
   assert.deepEqual(r.audibility.hexes, []);
   assert.equal(r.warning(r.windows).state, 'hold');
-  r.listen(20, quiet());
-  assert.deepEqual(r.audibility.hexes, [], 'the warning seconds do not count as quiet');
-  r.listen(5, quiet());
-  assert.deepEqual(r.audibility.hexes, ['rotor1'], 'twenty fresh quiet seconds count again');
+  r.listen(60, quiet());
+  assert.equal(r.warning(r.windows).state, 'hold');
 
   const pass = rig({ slider: 60 });
   pass.traffic = [jet];
