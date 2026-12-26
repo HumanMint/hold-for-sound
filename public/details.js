@@ -30,13 +30,14 @@ export function details(w, ac, now) {
   const rate = ac.baro_rate ?? ac.geom_rate;
   const kind = engine({ t: ac.t ?? w.t, category: ac.category ?? w.category });
   const size = CLASS_NAME[ac.category ?? w.category];
+  const up = Math.round(w.peakAltFt / 100) * 100; // a climb followed back in time can start below the ground
   const changing = [
     ['Runway', w.phase && !w.unsure && (taxi ? `Likely ${w.runway} at ${w.airport}` : `${cap(w.phase)} ${w.runway} at ${w.airport}`)],
     ['From set', !taxi && w.path?.length > 0 && where(w)],
     ['Contact lost', (w.lost || w.unsure) && `${mmss(now - w.seenAt)} ago`],
     ['Audible', w.unsure ? null : taxi ? `About ${mmss((w.endS - w.startS) * 1000)} if it takes off` : `${clock(w.start)} to ${clock(w.end)}, ${mmss(w.end - w.start)}`],
     ['Est. peak', !w.unsure && `${Math.round(w.peakDb)} dBA at the mic`],
-    ['At peak', !w.unsure && w.peakDistM != null && `${(w.peakDistM / 1000).toFixed(1)} km away, ${num(Math.round(w.peakAltFt / 100) * 100)} ft up`],
+    ['At peak', !w.unsure && w.peakDistM != null && [`${(w.peakDistM / 1000).toFixed(1)} km away`, up > 0 && `${num(up)} ft up`].filter(Boolean).join(', ')],
     [last('Altitude'), ac.alt_baro === 'ground' ? 'On the ground' : typeof ac.alt_baro === 'number' && `${num(ac.alt_baro)} ft`],
     [last('Ground speed'), typeof ac.gs === 'number' && `${num(ac.gs)} kt`],
     [last('Vertical rate'), typeof rate === 'number' && ac.alt_baro !== 'ground' && (Math.abs(rate) < 100 ? 'Level' : `${rate > 0 ? 'Climbing' : 'Descending'} ${num(Math.abs(rate))} ft/min`)],
