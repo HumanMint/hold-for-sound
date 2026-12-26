@@ -29,15 +29,18 @@ frame.onload = async () => {
     delete mark.dataset.done;
   }
   find('#marks').hidden = true;
-  for (const width of [844, 740]) {
+  for (const width of [844, 740]) for (const size of [16, 32]) {
+    root.style.fontSize = size + 'px';
     frame.width = width;
     frame.height = 360;
     const dialog = find('#settings');
     dialog.showModal();
     dialog.scrollTop = dialog.scrollHeight;
     check(rect('#close-settings').top >= 0 && rect('#close-settings').bottom <= 360, 'Close scrolled away');
+    check(rect('.dialog-heading').height <= dialog.clientHeight / 2, 'Setup heading covers the form');
     dialog.close();
   }
+  root.style.fontSize = '';
   frame.height = 740;
   // Keep the same width when the level disappears and the list gets shorter.
   root.style.overflowY = 'scroll';
@@ -92,7 +95,9 @@ frame.srcdoc = `<!doctype html><html data-started>
 <link rel="stylesheet" href="../public/share.css">
 <body>
 <div class="actions"><div id="marks"><button>Quiet now</button></div></div>
-<dialog class="setup-dialog" id="settings"><div class="dialog-heading"><button id="close-settings">Close</button></div><div style="height: 60rem"></div></dialog>
+<dialog class="setup-dialog" id="settings"><div class="dialog-heading">
+  <div><p class="eyebrow">Location &amp; sound</p><h2>Set up your watch</h2></div><button id="close-settings">Close</button>
+</div><div style="height: 60rem"></div></dialog>
 <main>
   <section id="status" class="soon">
     <p class="readout"><span class="state"><span class="lamp"></span><span id="word">Heads up</span></span><span id="count">0:58</span></p>
