@@ -200,7 +200,11 @@ export function createCore({ load, save, send, clock = Date.now, changed = () =>
         list = saved.sets[k]?.list ?? [];
         demoList = [];
         real = null; // the page has dropped its tuning, so its slider is the real level of the new one
+        // The banner can announce a Hold before this update reaches the new mic place.
+        const holding = forecast.banner.at(-1)?.[1] === null;
+        const sameSet = !feed || (feed.site.lat === detail.site.lat && feed.site.lon === detail.site.lon);
         forecast = createForecast();
+        if (holding && sameSet) forecast.hold(true, clock());
         afresh();
       }
       feed = detail;

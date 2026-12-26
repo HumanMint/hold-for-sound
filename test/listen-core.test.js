@@ -797,6 +797,32 @@ test('clipping cancels quiet helicopter evidence and discards the pass being mea
   assert.deepEqual(pass.core.list, []);
 });
 
+test('the first forecast takes a Hold that arrived before its flight data', () => {
+  const r = rig();
+  r.core.forecast.hold(true, START);
+  r.poll();
+  assert.deepEqual(r.core.forecast.banner, [[START, null]]);
+});
+
+test('a Hold announced while the old feed goes stale starts on the new forecast too', () => {
+  let now = START;
+  let banner = false;
+  const core = createCore({
+    clock: () => now, load: () => null, save() {},
+    send(name) {
+      if (name === 'hfs:audibility' && !banner && now > START) {
+        banner = true;
+        core.forecast.hold(true, now);
+      }
+    },
+  });
+  const update = (env) => core.update({ at: now, dataAt: now, env, site: A, floor: 40, trim: {}, tracks: [], windows: [] });
+  update('indoors');
+  now += 30_000;
+  update('stage');
+  assert.deepEqual(core.forecast.banner, [[now, null]]);
+});
+
 test('hold history belongs to the set and mic place and survives starting and stopping listening', () => {
   const r = rig();
   r.poll();
