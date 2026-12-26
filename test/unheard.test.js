@@ -46,14 +46,32 @@ test('demo, stale, startup, missing signal, missing audio and interrupted listen
   assert.deepEqual(unheard(known, [win], 24_000, sample(24_000)), []);
 });
 
-test('a long clip keeps a sound through relearning but never into another window', () => {
-  for (const later of [false, true]) {
+test('a sound lasts through a gap and relearning as overlapping predictions move the end', () => {
+  const known = new Map();
+  unheard(known, [{ ...win, end: 8000 }], 0, sample(0, { rise: 5 }));
+  for (let at = 1000; at <= 6000; at += 1000) unheard(known, [win], at, sample(at, { clipping: true }));
+  const windows = [{ ...win, start: 9000 }];
+  unheard(known, windows, 10_000, sample(10_000, { ready: false }));
+  assert.deepEqual(run(known, 25_000, 50_000, windows), []);
+});
+
+test('clean sound counts during the clipping warning, even across a listening gap', () => {
+  for (const sound of [{ rise: 3 }, { noise: true }, { heard: [{ hex: 'other' }] }]) {
     const known = new Map();
-    unheard(known, [{ ...win, end: 8000 }], 0, sample(0, { rise: 5 }));
-    for (let at = 1000; at <= 6000; at += 1000) unheard(known, [win], at, sample(at, { clipping: true }));
-    const windows = later ? [{ ...win, start: 9000 }] : [win];
-    unheard(known, windows, 10_000, sample(10_000, { ready: false }));
-    assert.deepEqual(run(known, 25_000, 50_000, windows), later ? ['rotor1'] : []);
+    unheard(known, [win], 1000, sample(1000, { clipping: true, ...sound }));
+    unheard(known, [win], 2000, null);
+    assert.deepEqual(run(known, 6000, 30_000), []);
+  }
+});
+
+test('the next window for the same helicopter inherits neither quiet nor sound', () => {
+  for (const start of [72_450, 72_800]) for (const rise of [0, 4]) {
+    const known = new Map();
+    run(known, 50_000, 71_000);
+    unheard(known, [{ ...win, end: 72_450 }], 72_000, sample(72_000, { rise }));
+    const next = [{ ...win, start }];
+    assert.deepEqual(run(known, 73_000, 92_000, next), []);
+    assert.deepEqual(run(known, 93_000, 93_000, next), ['rotor1']);
   }
 });
 
