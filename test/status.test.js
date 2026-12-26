@@ -109,6 +109,23 @@ test('a hold that ends on time is called clear once newer flight data agrees, an
   assert.equal(steady(status([], NOW + 1000, 0), NOW + 1000, long).state, ''); // no data is never smoothed over
 });
 
+test('a check that has begun is waited out, though the hold comes back for a moment and then ends on time', () => {
+  const run = (sky) => {
+    let shown = null;
+    for (let s = 0; s <= 30; s += 0.5) {
+      const now = NOW + s * 1000;
+      shown = steady(status(sky(s), now, now), now, shown, now);
+      if (shown.state !== 'hold') return s;
+    }
+  };
+  const w = win('a', -30, 8);
+  assert.equal(run(() => [w]), 8);
+  assert.equal(run((s) => (s < 2 ? [w] : [])), 12);
+  assert.equal(run((s) => (s < 2 || s === 4 ? [w] : [])), 14.5); // gone early again: from then
+  assert.equal(run((s) => (s < 2 || s >= 6 ? [w] : [])), 12);
+  assert.equal(run((s) => (s < 2 || s >= 6 ? [win('a', -30, 20)] : [])), 20); // long over by then
+});
+
 test('an aircraft the page lost track of before it had passed is neither a hold nor clear', () => {
   const lost = { ...win('lost', -100, 60), unsure: true, lost: true };
   const got = status([lost], NOW, NOW);

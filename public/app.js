@@ -637,7 +637,7 @@ function render() {
   const audible = notHeard(windows, audibility, now);
   // A clip starts the listening again, so a hold can first look over later than the plain rule had it, and
   // then end on time with less checking. The hold stays until the banner by either would have ended it.
-  const by = [audibility?.hexes, audibility?.plain].map((hexes, i) => {
+  const by = [audibility?.hexes, audibility?.plain ?? audibility?.hexes].map((hexes, i) => {
     const heard = notHeard(windows, hexes && { at: audibility.at, hexes }, now);
     return steady(status(heard, now, lastData, staleAfter(every)), now, trusted?.by[i], lastData);
   });
