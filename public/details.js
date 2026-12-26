@@ -23,14 +23,14 @@ export function where(w) {
 }
 
 // [label, value] pairs for a window `w` (an audible one, a taxiing one with no start, or an `unsure`
-// one) and `ac`, the feed's row for it ({} when there is none). `now` is epoch ms.
+// one) and `ac`, the feed's row for it ({} when there is none). `now` is epoch ms, or null on stale data.
 export function details(w, ac, now) {
   const taxi = w.start == null;
   const last = (k) => (w.lost || w.unsure ? `Last ${k.toLowerCase()}` : k); // the feed's values are from before contact was lost
   const rate = ac.baro_rate ?? ac.geom_rate;
   const kind = engine({ t: ac.t ?? w.t, category: ac.category ?? w.category });
   const size = CLASS_NAME[ac.category ?? w.category];
-  const rows = [
+  const changing = [
     ['Runway', w.phase && !w.unsure && (taxi ? `Likely ${w.runway} at ${w.airport}` : `${cap(w.phase)} ${w.runway} at ${w.airport}`)],
     ['From set', !taxi && w.path?.length > 0 && where(w)],
     ['Contact lost', (w.lost || w.unsure) && `${mmss(now - w.seenAt)} ago`],
@@ -40,6 +40,9 @@ export function details(w, ac, now) {
     [last('Altitude'), ac.alt_baro === 'ground' ? 'On the ground' : typeof ac.alt_baro === 'number' && `${num(ac.alt_baro)} ft`],
     [last('Ground speed'), typeof ac.gs === 'number' && `${num(ac.gs)} kt`],
     [last('Vertical rate'), typeof rate === 'number' && ac.alt_baro !== 'ground' && (Math.abs(rate) < 100 ? 'Level' : `${rate > 0 ? 'Climbing' : 'Descending'} ${num(Math.abs(rate))} ft/min`)],
+  ];
+  const rows = [
+    ...changing.map(([k, v]) => [k, now == null && v ? '—' : v]),
     ['Squawk', ac.squawk],
     ['Registration', ac.r],
     ['Type', [ac.t ?? w.t, ac.desc ?? w.desc].filter(Boolean).join(', ')],

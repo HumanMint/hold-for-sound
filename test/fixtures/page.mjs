@@ -21,7 +21,7 @@ class Element extends EventTarget {
   }
   querySelectorAll() { return []; }
   closest() { return null; }
-  get firstChild() { return this.querySelector(':first'); }
+  get firstChild() { return this.children[0] ?? this.querySelector(':first'); }
   get firstElementChild() { return this.querySelector(':first'); }
   get lastChild() { return this.children.at(-1) ?? this.querySelector(':last'); }
   cloneNode() { return new Element(); }
