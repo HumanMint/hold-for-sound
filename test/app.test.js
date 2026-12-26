@@ -185,6 +185,43 @@ test('a warning due while asleep gives way to No data on waking', async (t) => {
   checkState(page, '', 'No data');
 });
 
+for (const km of [3, -4]) {
+  test(`the ${km > 0 ? 'Heads up' : 'Hold'} countdown changes on whole seconds from its target, even across other redraws`, async (t) => {
+    const page = await once(t, [jet(km)]);
+    const { until } = latest(page, 'status');
+    const end = Math.ceil(until);
+    const row = page.$('upcoming').children[0];
+    const check = (s) => {
+      const count = `0:${String(s).padStart(2, '0')}`;
+      const { word, title, bar } = page.said();
+      assert.deepEqual([page.said().count, bar, title], [count, count, `${word} ${count}`]);
+      assert.equal(km > 0 ? row.querySelector('.when').textContent : row.querySelector('.lasts').textContent, km > 0 ? count : count + ' left');
+    };
+    for (let s = Math.ceil((end - page.now()) / 1000); s > 0; s--) {
+      check(s);
+      await page.advance(end - (s - 1) * 1000 - page.now() - 1);
+      await page.send('hfs:audibility', null);
+      check(s);
+      await page.advance(1);
+    }
+    assert.equal(page.said().what, km > 0 ? 'until it is quiet' : 'checking it is quiet');
+  });
+}
+
+test('a later prediction changes the countdown immediately and replaces the old deadline', async (t) => {
+  let km = 3;
+  const page = await open(t, { saved: saved(), answer: () => sky([jet(km)]) });
+  const old = Math.ceil(latest(page, 'status').until);
+  km = 4;
+  await page.advance(4999);
+  assert.equal(page.said().count, '0:02');
+  await page.advance(1);
+  assert.equal(page.said().count, '0:14');
+  await page.advance(old - page.now());
+  assert.equal(page.said().word, 'Heads up');
+  assert.equal(page.said().count, '0:12');
+});
+
 // A public server's answers: one kept for 10 s, and its age and what is left of it as each request comes.
 const cached = (rows, every = 10) => {
   let hit = null;
