@@ -14,7 +14,7 @@
 /* The marks stand where showing them moves nothing below the top line. A tap fills the button for a moment. */
 #marks { display: flex; gap: 0.5rem; }
 #marks[hidden] { display: none; }
-#marks button { min-width: 0; padding: 0 0.875rem; font: inherit; font-size: var(--text-s); font-weight: 700; white-space: nowrap; color: var(--ink); background: var(--panel); border: 1px solid var(--ink-2); border-radius: var(--radius); cursor: pointer; touch-action: manipulation; }
+:where(#marks) button { min-width: 0; padding: 0 0.875rem; font: inherit; font-size: var(--text-s); font-weight: 700; white-space: nowrap; color: var(--ink); background: var(--panel); border: 1px solid var(--ink-2); border-radius: var(--radius); cursor: pointer; touch-action: manipulation; }
 
 /* A phone: along the bottom edge, under the thumb, and still there when the page is scrolled. The
    page ends that much lower, so its last lines can be scrolled clear of them. */
