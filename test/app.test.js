@@ -96,6 +96,95 @@ test('the timeline stays put below a changing list unless the page is scrolling'
   assert.equal(root.scrollTop, 1017, 'leave the scroll alone');
 });
 
+// Keep one prediction on the page. Later requests have no answer yet.
+function once(t, planes, more) {
+  let first = true;
+  return open(t, { saved: saved(), answer: () => {
+    if (!first) return new Promise(() => {});
+    first = false;
+    return sky(planes, more);
+  } });
+}
+
+const latest = (page, name) => page.events.findLast(([kind]) => kind === name)[1];
+
+function checkState(page, state, word) {
+  assert.equal(page.said().state, state);
+  assert.equal(page.said().word, word);
+  assert.equal(page.$('bar').className, state);
+  assert.equal(page.$('bar').querySelector('.word').textContent, word);
+  assert.ok(page.said().title.startsWith(word));
+  assert.equal(latest(page, 'status').state, state);
+}
+
+test('Heads up starts the first millisecond the next flight is less than a minute away', async (t) => {
+  const page = await once(t, [jet(10)]);
+  const at = Math.floor(latest(page, 'status').until - 60_000) + 1;
+  await page.advance(at - page.now() - 1);
+  checkState(page, 'clear', 'Clear');
+  await page.advance(1);
+  checkState(page, 'soon', 'Heads up');
+});
+
+test('Hold and Now start together at the predicted arrival, even in a hidden tab', async (t) => {
+  const page = await once(t, [jet(3)]);
+  const when = () => page.$('upcoming').children[0].querySelector('.when').textContent;
+  const start = Math.ceil(latest(page, 'status').until);
+  await page.show(false);
+  await page.advance(start - page.now() - 1);
+  checkState(page, 'soon', 'Heads up');
+  assert.notEqual(when(), 'Now');
+  await page.advance(1);
+  checkState(page, 'hold', 'Hold');
+  assert.equal(when(), 'Now');
+});
+
+test('the hold goes into checking at its end and stays until confirmation runs out', async (t) => {
+  const page = await once(t, [jet(-4)], { every: 60 });
+  const end = Math.ceil(latest(page, 'status').until);
+  await page.advance(end - page.now() - 1);
+  checkState(page, 'hold', 'Hold');
+  assert.equal(page.said().what, 'until it is quiet');
+  await page.advance(1);
+  checkState(page, 'hold', 'Hold');
+  assert.equal(page.said().what, 'checking it is quiet');
+  assert.equal(page.$('upcoming').children.length, 0);
+  await page.advance(19_999);
+  checkState(page, 'hold', 'Hold');
+  await page.advance(1);
+  checkState(page, 'clear', 'Clear');
+});
+
+for (const every of [10, 30, 60]) {
+  test(`No data as soon as an answer kept for ${every} s is too old`, async (t) => {
+    const page = await once(t, [], { every, age: every === 10 ? 0 : 1.4567 });
+    const { dataAt, staleMs } = latest(page, 'update');
+    await page.advance(Math.floor(dataAt + staleMs) - page.now());
+    checkState(page, 'clear', 'Clear');
+    await page.advance(1);
+    checkState(page, '', 'No data');
+  });
+}
+
+test('a clock set back while hidden cannot revive a Clear on return', async (t) => {
+  const page = await once(t, [jet(10)]);
+  await page.show(false);
+  await page.advance(700);
+  page.setClock(-60_000);
+  await page.show(true);
+  checkState(page, '', 'Waiting');
+  await page.advance(50);
+  assert.equal(latest(page, 'update').dataAt, 0);
+});
+
+test('a warning due while asleep gives way to No data on waking', async (t) => {
+  const page = await once(t, [jet(10)]);
+  await page.advance(700);
+  page.setClock(90_000);
+  await page.advance(50);
+  checkState(page, '', 'No data');
+});
+
 // A public server's answers: one kept for 10 s, and its age and what is left of it as each request comes.
 const cached = (rows, every = 10) => {
   let hit = null;

@@ -709,4 +709,5 @@ document.addEventListener('hfs:status', (e) => {
   if (e.detail.state === 'hold' && !open) banner.push([Date.now(), null]);
   else if (e.detail.state !== 'hold' && open) banner.at(-1)[1] = Date.now();
   if (banner.length > 60) banner.shift(); // far more than the timeline can show
+  tick();
 });

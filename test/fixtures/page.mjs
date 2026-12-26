@@ -57,7 +57,12 @@ let opened = 0;
 export async function open(t, { saved, answer }) {
   mock.timers.enable({ apis: ['Date'], now: START });
   let ran = 0; // performance.now(), which no setting of the clock moves, and what the intervals go by
-  const every = [];
+  const timers = new Set();
+  function schedule(fn, ms, repeat) {
+    const timer = { fn, at: ran + ms, repeat };
+    timers.add(timer);
+    return timer;
+  }
   t.mock.method(performance, 'now', () => ran);
   const elements = new Map();
   const $ = (id) => {
@@ -85,7 +90,9 @@ export async function open(t, { saved, answer }) {
     addEventListener: win.addEventListener.bind(win),
     navigator: {},
     isSecureContext: true,
-    setInterval: (fn, ms) => every.push({ fn, ms }),
+    setInterval: (fn, ms) => schedule(fn, ms, ms),
+    setTimeout: (fn, ms) => schedule(fn, Math.max(1, Math.trunc(ms))),
+    clearTimeout: (timer) => timers.delete(timer),
     fetch: async (url) => {
       asked.push(url);
       return answer(url);
@@ -105,12 +112,20 @@ export async function open(t, { saved, answer }) {
   const page = {
     $, doc, win, form, asked, events, store, settle,
     now: () => Date.now(),
-    // `seconds` go by, one at a time, with what each of them starts finished before the next.
-    async tick(seconds) {
-      for (let i = 0; i < seconds; i++) {
-        ran += 1000;
-        mock.timers.setTime(Date.now() + 1000);
-        for (const { fn, ms } of every) if (ran % ms === 0) fn();
+    tick: (seconds) => page.advance(seconds * 1000),
+    // Run each alarm on its own millisecond, including any set by an earlier one.
+    async advance(ms) {
+      const end = ran + ms;
+      while (ran < end) {
+        const next = Math.min(end, ...[...timers].map((timer) => timer.at));
+        mock.timers.setTime(Date.now() + next - ran);
+        ran = next;
+        for (const timer of timers) {
+          if (timer.at !== ran) continue;
+          if (timer.repeat) timer.at += timer.repeat;
+          else timers.delete(timer);
+          timer.fn();
+        }
         await settle();
       }
     },

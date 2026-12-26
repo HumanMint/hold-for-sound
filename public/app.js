@@ -2,10 +2,10 @@ import { ENVIRONMENTS, CLASS_NAME, HORIZON_S, ifDeparts, unseen } from './predic
 import { freshWeather } from './weather.js';
 import { parse as crewParse, link as crewLink, matches as crewMatches } from './crew.js';
 import { follow } from './lost.js';
-import { notHeard } from './unheard.js';
+import { notHeard, MIC_FRESH_MS } from './unheard.js';
 import { widen } from './widen.js';
 import { remember, motion, arrivals } from './motion.js';
-import { status, steady, staleAfter } from './status.js';
+import { status, steady, staleAfter, SOON_MS } from './status.js';
 import { locate, blocked, failed, WAIT_MS } from './locate.js';
 import { engine, shape, ENGINE_NAME } from './engine.js';
 import { details, where } from './details.js';
@@ -261,7 +261,7 @@ const paused = () => document.hidden && !shared && Math.min(since(turnedAt), sin
 document.addEventListener('visibilitychange', () => {
   turnedAt = stamp();
   if (document.hidden) return;
-  poll();
+  if (!setBack(ticked, turnedAt)) poll(); // after a clock change render forgets the old sky first
   render();
 });
 
@@ -583,10 +583,41 @@ function fill(li, w, ac, now) {
   set('sure', `${w.lost ? 'estimate, ' : ''}${confidence} confidence`);
 }
 
+// The next change can fall between two ticks. Use the first whole millisecond that meets each
+// condition in status(): at a start or end, strictly inside a minute, strictly past the trust limit.
+// The alarm only asks for another look. It cannot announce anything on its own.
+let alarm;
+function schedule(now) {
+  clearTimeout(alarm);
+  if (!shown.state) return;
+  let at = Math.floor(lastData + staleAfter(every)) + 1;
+  const consider = (time) => {
+    if (time > now && time < at) at = time;
+  };
+  for (const w of windows) {
+    consider(Math.floor(w.start - SOON_MS) + 1);
+    consider(Math.ceil(w.start));
+    consider(Math.ceil(w.end));
+  }
+  if (shown.checking) consider(shown.until);
+  if (audibility?.hexes.length) consider(Math.floor(audibility.at + MIC_FRESH_MS) + 1);
+  alarm = setTimeout(render, Math.max(0, at - Date.now()));
+}
+
+let ticked = stamp();
 function render() {
   if (redo) return; // what there is to show is for the setting before: work() is about to run, and draws
-  if (weather && !freshWeather(weather, Date.now())) clearWeather();
   if (!site) return;
+  // Check both clocks on every redraw, including a return from sleep before the next tick.
+  const clock = stamp();
+  const reset = setBack(ticked, clock);
+  ticked = clock;
+  if (reset) {
+    forget();
+    pace = pacer();
+    poll();
+  }
+  if (weather && !freshWeather(weather, Date.now())) clearWeather();
   // What it last knew must not greet whoever comes back, nor an error it is past waiting for.
   if (paused() !== resting) {
     resting = !resting;
@@ -597,6 +628,7 @@ function render() {
   const now = Date.now();
   const audible = notHeard(windows, audibility, now);
   shown = steady(status(audible, now, lastData, staleAfter(every)), now, shown, lastData);
+  schedule(now);
   const { state, until, current, next, checking, early, unsure, notHeard: quiet } = shown;
   const said = { state, until: until ?? null, checking: !!checking, early: !!early, unsure: unsure?.hex ?? null, notHeard: quiet?.hex ?? null };
   if (JSON.stringify(said) !== told) {
@@ -957,15 +989,4 @@ if (!useCrew && site) {
   poll();
 }
 setInterval(poll, 5000);
-let ticked = stamp();
-setInterval(() => {
-  const now = stamp();
-  // Times from before the device's clock was set back would keep old data looking new: none is kept.
-  if (site && setBack(ticked, now)) {
-    forget();
-    pace = pacer();
-    poll();
-  }
-  ticked = now;
-  render();
-}, 1000);
+setInterval(render, 1000);
