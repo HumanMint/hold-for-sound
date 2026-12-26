@@ -144,6 +144,22 @@ test('clipping is a sound heard only when the level it is part of stands over th
   }
 });
 
+test('muting, or learning the background again, forgets clipped sound too', () => {
+  for (const [how, back] of [[(ear) => ear.mute(true), (ear) => ear.mute(false)], [(ear) => ear.forget(), () => {}]]) {
+    const ear = createEar({ sampleRate: RATE });
+    const quiet = createSynth({ sampleRate: RATE, background: 40 });
+    ear.push(quiet.render([], START, START, 35), START + 35_000);
+    ear.push(Float32Array.from({ length: 6 * RATE }, (_, i) => ((i >> 3) & 1 ? 1 : -1)), START + 41_000);
+    ear.push(quiet.render([], START, START + 41_000, 0.1), START + 41_100);
+    assert.ok(ear.status().loud);
+    how(ear);
+    assert.ok(!ear.status().loud);
+    back(ear);
+    ear.push(quiet.render([], START, START + 41_100, 0.4), START + 41_500);
+    assert.ok(!ear.status().loud);
+  }
+});
+
 test('noise that goes on through clipping in the first 20 seconds is heard too', () => {
   const ear = createEar({ sampleRate: RATE });
   const loud = createSynth({ sampleRate: RATE, background: 55 });

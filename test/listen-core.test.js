@@ -800,6 +800,26 @@ test('a clap only restarts the quiet, lasting clipping is heard for the whole wi
   assert.deepEqual(pass.core.list, []);
 });
 
+test('a noise that clips again and again before each reading still keeps the hold', () => {
+  let now = START;
+  let evidence = null;
+  const core = createCore({ load: () => null, save() {}, clock: () => now, send: (name, detail) => { if (name === 'hfs:audibility') evidence = detail; } });
+  const windows = [{ hex: 'rotor1', category: 'A7', start: START, end: START + 180_000 }];
+  const poll = () => core.update({ at: now, dataAt: now, env: 'outdoors', site: A, floor: 60, learned: null, trim: {}, tracks: [], windows });
+  poll();
+  core.begin('mic', RATE);
+  const [room, fan] = [quiet(), createSynth({ sampleRate: RATE, background: 60 })];
+  for (let b = 0; b < 1000; b++) {
+    const pcm = (b >= 350 && b < 410 ? fan : room).render([], now, now, 0.1);
+    const clip = [402, 412, 422, 432, 442].includes(b);
+    if (clip) pcm.fill(1, 0, 2);
+    now += 100;
+    core.hear(pcm, now, clip);
+    if (b % 50 === 49) poll();
+  }
+  assert.equal(notHeard(windows, evidence, now)[0].notHeard, undefined);
+});
+
 test('the first forecast takes a Hold that arrived before its flight data', () => {
   const r = rig();
   r.core.forecast.hold(true, START);
