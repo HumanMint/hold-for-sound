@@ -76,7 +76,7 @@ export function createCore({ load, save, send, clock = Date.now, changed = () =>
   // detector on the whole sound finds and what the engine matches; quiet counts only while the engine, which
   // each clip starts again, has a reading too.
   const [lasting, plain] = [new Map(), new Map()];
-  let read = { at: null, hexes: [] }; // that detector's last reading (null after a gap), and the windows quiet() found quiet at it
+  let read = { at: null, hexes: [] }; // that detector's last reading that counts, and the windows quiet() found quiet at it
   let hushed = false; // the page was last told of such a window
   function tell(sample) {
     const hexes = unheard(lasting, feed?.windows ?? [], clock(), sample).filter((hex) => read.hexes.includes(hex));
@@ -96,6 +96,7 @@ export function createCore({ load, save, send, clock = Date.now, changed = () =>
   const heard = []; // { at, rise } once a second: how far the sound was above the background
   const tones = new Map(); // hex -> { hz: [...], fundamental, confidence }: aircraft matched by pitch
   let seenAt = null; // `at` of the last engine status dealt with
+  let wholeAt = null; // and of the whole sound's: a reading from before old flight data never counts again after it
   let clipping = false;
   const since = []; // the spectrogram columns not yet given to report(): it gets a second of them at a time
   let last = null; // the last pass worth a sentence
@@ -136,7 +137,7 @@ export function createCore({ load, save, send, clock = Date.now, changed = () =>
     if (feed) timed();
     fitted = [];
     tones.clear();
-    seenAt = null;
+    seenAt = wholeAt = null;
     clipping = false;
     since.length = 0;
   }
@@ -270,7 +271,11 @@ export function createCore({ load, save, send, clock = Date.now, changed = () =>
       const columns = ear.push(pcm, endMs, source === 'demo' ? false : clipped);
       const s = ear.status();
       const w = ear.whole();
-      if (w.at !== read.at) listened(w.at, { status: { ...w, heard: s.heard, clean: s.ready && s.at != null }, demo: source === 'demo', stale: old });
+      if (w.at !== wholeAt) {
+        wholeAt = w.at;
+        // Only the tones: what the engine goes by loudness for, the detector on the whole sound hears itself.
+        listened(w.at, { status: { ...w, heard: s.heard.filter((h) => h.how === 'doppler'), clean: s.ready && s.at != null }, demo: source === 'demo', stale: old });
+      }
       if (clipping !== !!s.clipping) {
         clipping = !!s.clipping;
         if (clipping) tell(null);
