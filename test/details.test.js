@@ -69,3 +69,7 @@ test('a helicopter is not called one twice', () => {
   assert.equal(got.Engine, 'Helicopter');
   assert.equal(got.Class, undefined);
 });
+
+test('a peak worked out from before the aircraft left the ground gives no height', () => {
+  assert.equal(as(details({ ...win, peakAltFt: -700 }, row, NOW))['At peak'], '1.2 km away');
+});
