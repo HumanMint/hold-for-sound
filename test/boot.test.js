@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 test('a page that did not start, or had a script error, fetches its own files again past the browser\'s copy', async () => {
   const on = {};
-  const words = { word: {}, then: {} };
+  const words = { status: { dataset: {} }, word: {}, then: {} };
   const fetched = [];
   const dataset = {};
   Object.assign(globalThis, {
@@ -25,10 +25,12 @@ test('a page that did not start, or had a script error, fetches its own files ag
     on.load();
     assert.deepEqual(fetched, [again]);
     assert.deepEqual(words.word, {}, 'the banner is left to a page that started');
+    assert.equal('stale' in words.status.dataset, false);
     delete dataset.started;
     on.load();
     assert.deepEqual(fetched, [again, again]);
     assert.equal(words.word.textContent, "Didn't load");
+    assert.equal('stale' in words.status.dataset, true, 'show the reload instruction in the no-data banner');
     assert.equal(words.then.textContent, 'Reload the page. Unexpected end of input');
   } finally { globalThis.setTimeout = wait; }
 });

@@ -169,7 +169,7 @@ main { display: flex; flex-direction: column; gap: var(--gap); }
 #then:empty { display: none; }
 /* Where there is no countdown to come (no data, or clear with an aircraft taxiing), the word is the
    readout, so it is larger: as large as "No data" has room for. */
-#status:is(.clear, [data-stale]) .readout:has(#count:empty) .state { font-size: min(var(--text-count) * 0.8, 22cqi); }
+:where([data-started]) #status:is(.clear, [data-stale]) .readout:has(#count:empty) .state { font-size: min(var(--text-count) * 0.8, 22cqi); }
 /* On a phone held upright the banner's height comes from its type and never from its words. It sits
    above the map in a page that scrolls, and a banner that grew and shrank with its sentences moved
    the map under the reader's thumb every few seconds. So the readout always has the same lines, and
