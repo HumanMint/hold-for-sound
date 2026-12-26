@@ -20,8 +20,8 @@ $('change').addEventListener('click', () => {
   settings.scrollTop = 0;
 });
 $('close-settings').addEventListener('click', () => settings.close());
-const mmss = (ms) => {
-  const s = Math.max(0, Math.round(ms / 1000));
+const mmss = (ms, round = Math.round) => {
+  const s = Math.max(0, round(ms / 1000));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 };
 // The page is brought up to date every second. Only text that changed is touched, so nothing flickers
@@ -577,8 +577,8 @@ function fill(li, w, ac, now) {
   }
   const lead = w.start - now;
   const confidence = w.lost || w.rough || w.phase === 'lined up on' ? 'low' : lead < 60_000 ? 'high' : lead < 180_000 ? 'medium' : 'low';
-  set('when', w.notHeard ? 'Not heard' : lead <= 0 ? 'Now' : mmss(lead));
-  set('lasts', lead <= 0 ? `${mmss(w.end - now)} left` : `for ${mmss(w.end - w.start)}`);
+  set('when', w.notHeard ? 'Not heard' : lead <= 0 ? 'Now' : mmss(lead, Math.ceil));
+  set('lasts', lead <= 0 ? `${mmss(w.end - now, Math.ceil)} left` : `for ${mmss(w.end - w.start)}`);
   set('doing', [kind, w.phase && `${w.phase} runway ${w.runway}`, where(w), w.lost && `contact lost ${mmss(now - w.seenAt)} ago`].filter(Boolean).join(', '));
   set('sure', `${w.lost ? 'estimate, ' : ''}${confidence} confidence`);
 }
@@ -599,7 +599,11 @@ function schedule(now) {
     consider(Math.ceil(w.start));
     consider(Math.ceil(w.end));
   }
-  if (shown.checking) consider(shown.until);
+  // Count whole seconds back from the target, so another redraw cannot round to zero before it.
+  if (shown.until > now) {
+    const left = Math.ceil(shown.until) - now;
+    consider(now + (left % 1000 || 1000));
+  }
   if (audibility?.hexes.length) consider(Math.floor(audibility.at + MIC_FRESH_MS) + 1);
   alarm = setTimeout(render, Math.max(0, at - Date.now()));
 }
@@ -686,11 +690,12 @@ function render() {
   // that much later, so a clear spell says so.
   const checked = every > 10 ? ` Checked every ${mmss(every * 1000)}.` : '';
 
+  const count = until == null ? '' : mmss(until - now, Math.ceil);
   if (checking) {
-    show('hold', 'Hold', early ? mmss(until - now) : '', 'checking it is quiet', `${mayDepart}${label(current.first)}${doing(current.first)}.`);
+    show('hold', 'Hold', early ? count : '', 'checking it is quiet', `${mayDepart}${label(current.first)}${doing(current.first)}.`);
   } else if (hold) {
     const after = next ? `Then ${mmss(next.start - until)} of quiet.` : 'Nothing predicted after it.';
-    show('hold', 'Hold', mmss(until - now), 'until it is quiet', `${mayDepart}${label(current.first)}${doing(current.first)}. ${after}`);
+    show('hold', 'Hold', count, 'until it is quiet', `${mayDepart}${label(current.first)}${doing(current.first)}. ${after}`);
   } else if (unsure) {
     // The feed lost an aircraft that was still due to be heard, too long ago to predict from. That is
     // neither a hold nor clear, and there is nothing to count down to.
@@ -698,12 +703,12 @@ function render() {
     show('soon', 'Heads up', '', 'an aircraft may still be audible', `${mayDepart}Listen before you roll: lost contact with ${label(unsure)} ${mmss(now - unsure.seenAt)} ago. ${then}`);
   } else if (quiet) {
     // Only this helicopter is downgraded: the next aircraft's countdown and a possible takeoff still say.
-    show('soon', 'Heads up', next ? mmss(until - now) : '', next ? 'until an aircraft is audible' : 'not heard', `${mayDepart}${label(quiet)}: not heard.${next ? ` Next: ${about(next)}` : ''}`);
+    show('soon', 'Heads up', count, next ? 'until an aircraft is audible' : 'not heard', `${mayDepart}${label(quiet)}: not heard.${next ? ` Next: ${about(next)}` : ''}`);
   } else if (state === 'soon') {
-    show('soon', 'Heads up', mmss(until - now), 'until an aircraft is audible', `${mayDepart}${about(next)}`);
+    show('soon', 'Heads up', count, 'until an aircraft is audible', `${mayDepart}${about(next)}`);
   } else if (next) {
     const more = taxi ? 'or less: one may take off' : fast ? `or less: takeoffs at ${from.join(' and ')}` : 'until the next aircraft';
-    show('clear', 'Clear', mmss(until - now), more, `${mayDepart}${fast}Next: ${about(next)}${checked}`, !!(taxi || fast));
+    show('clear', 'Clear', count, more, `${mayDepart}${fast}Next: ${about(next)}${checked}`, !!(taxi || fast));
   } else if (taxi) {
     // No countdown: nobody can say how long it stays quiet with an aircraft about to depart.
     show('clear', 'Clear', '', 'for now: one may take off', `${taxi}.${checked}`);
