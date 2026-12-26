@@ -103,9 +103,17 @@ const KEEP = 300_000; // ms of the past kept
 // track's pitch over time, not its level; use the engine's if it grows a level() beside curve().
 export function createForecast() {
   const planes = new Map();
+  const banner = []; // Holds at this set and mic place, with a null end while still holding.
   let before = null; // when the update before this one was
   return {
     planes,
+    banner,
+    hold(on, at) {
+      const open = banner.at(-1)?.[1] === null;
+      if (on && !open) banner.push([at, null]);
+      else if (!on && open) banner.at(-1)[1] = at;
+      if (banner.length > 60) banner.shift();
+    },
     update({ at, tracks }) {
       for (const w of tracks) {
         let plane = planes.get(w.hex);

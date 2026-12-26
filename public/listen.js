@@ -30,8 +30,6 @@ const CONSENT = 'Audio is not recorded or sent.';
 // What the panel knows and decides is in listen-core.js: the set it is at, the engine, what was
 // heard and learned, and what the page is told. This file is the page around it.
 const send = (name, detail) => document.dispatchEvent(new CustomEvent(name, { detail }));
-// When the banner said Hold: [from, to] in ms, the last one open (to: null) while it still does.
-const banner = [];
 let quiet = null; // hfs:status `notHeard`
 const core = createCore({
   load() {
@@ -410,7 +408,7 @@ function draw() {
   const from = t0 - xNow * ms;
   const to = t0 + (W - xNow) * ms;
   const { feed, source, ear, heard, tones } = core;
-  const planes = core.forecast.planes;
+  const { planes, banner } = core.forecast;
   const floor = feed.floor;
   const old = core.stale();
   if (old !== wasStale) {
@@ -705,8 +703,5 @@ document.addEventListener('hfs:select', (e) => {
 });
 document.addEventListener('hfs:status', (e) => {
   quiet = e.detail.notHeard ?? null; // a helicopter not heard puts no hold on the rail ahead
-  const open = banner.at(-1)?.[1] === null;
-  if (e.detail.state === 'hold' && !open) banner.push([Date.now(), null]);
-  else if (e.detail.state !== 'hold' && open) banner.at(-1)[1] = Date.now();
-  if (banner.length > 60) banner.shift(); // far more than the timeline can show
+  core.forecast.hold(e.detail.state === 'hold', Date.now());
 });
