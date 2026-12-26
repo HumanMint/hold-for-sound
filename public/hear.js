@@ -35,6 +35,10 @@
 //                   above the background. Speech and bangs are smoothed out of it, which takes 6 s, so
 //                   it describes the moment 3 s before `at`.
 //       noise       true while the rise has stayed at or above 3 dB: something like an aircraft is audible
+//       clipping    true from when the input clips until 3 s after; absent otherwise. A clip starts the
+//                   smoothing again, so `rise` and `noise` know nothing of the sound around it.
+//       loud        true when the level with the clipped sound left in stood 3 dB over the background in
+//                   the last 3 s; absent otherwise. A clap is too short for it.
 //       expected    [{ hex, level, swing }]: aircraft predicted loud enough to hear now. `level` is the
 //                   prediction and `swing` is how much, in percent, its Doppler shift changed over the
 //                   last 30 s. Tones can only be pinned on an aircraft while that is changing.
@@ -420,7 +424,13 @@ export function createEar({ sampleRate }) {
   const full = clipDetector(sampleRate);
   let clipStart = -Infinity;
   let lastClip = -Infinity;
-  let loud = false; // that clipping is a sound heard: it lasted long enough to lift the level, or cut into a noise
+  // The level with the clipped sound left in: only evidence that there was something to hear, never of
+  // what or how loud. A clap is too short to lift it, and it goes on through the clips in a longer noise.
+  const whole = new Float32Array(size);
+  const levels = new Float32Array(SMOOTH);
+  let filled = 0;
+  let counted = 0;
+  let loudAt = -Infinity; // when it last stood over the background with clipped sound in it
 
   // What is being heard. forget() clears all of this.
   let frames, ticks, cols, still, rises, event, up, down, sunk, state;
@@ -485,12 +495,39 @@ export function createEar({ sampleRate }) {
     return quantile(around, 25, QUIETEST);
   }
 
-  function column(at) {
+  // Fills `power` from a window of sound, and returns its A-weighted level as power.
+  function measure(sound) {
     re.fill(0);
     im.fill(0);
-    for (let i = 0; i < size; i++) re[i] = buf[i] * hann[i];
+    for (let i = 0; i < size; i++) re[i] = sound[i] * hann[i];
     fft(re, im);
     for (let k = 0; k <= top; k++) power[k] = ((re[k] * re[k] + im[k] * im[k]) * 16) / (size * size);
+    let sum = 0;
+    for (let k = bottom; k < top; k++) sum += power[k] * weight[k];
+    return sum;
+  }
+
+  // Runs `each(at)` for every quarter-second window that `pcm` completes in `into`, `n` samples of which
+  // are there already. Returns how many are there after it.
+  function windows(pcm, endMs, into, n, each) {
+    for (let i = 0; i < pcm.length; ) {
+      const take = Math.min(size - n, pcm.length - i);
+      into.set(pcm.subarray(i, i + take), n);
+      n += take;
+      i += take;
+      if (n === size) {
+        each(endMs - ((pcm.length - i + size / 2) / sampleRate) * 1000);
+        into.copyWithin(0, hop);
+        n = size - hop;
+      }
+    }
+    return n;
+  }
+
+  const background = () => (state.background == null ? most : 10 ** (state.background / 10));
+
+  function column(at) {
+    const loud = measure(buf);
 
     const db = new Float32Array(BINS);
     for (let b = 0; b < BINS; b++) {
@@ -517,8 +554,6 @@ export function createEar({ sampleRate }) {
     cols.push({ at, above, peaks: sightings(above) });
     if (cols.length > LOOK) cols.shift();
 
-    let loud = 0;
-    for (let k = bottom; k < top; k++) loud += power[k] * weight[k];
     recent[frames % SMOOTH] = loud;
     if (++frames % TICK === 0) tick(at);
     return col;
@@ -1005,7 +1040,10 @@ export function createEar({ sampleRate }) {
   return {
     quiet,
     forget,
-    status: () => last < lastClip + LAG ? { ...state, clipping: true, loud } : state,
+    status: () => {
+      const s = last < lastClip + LAG ? { ...state, clipping: true } : state;
+      return last < loudAt + LAG ? { ...s, loud: true } : s;
+    },
     observations: () => done.splice(0),
 
     mute(on) {
@@ -1016,41 +1054,34 @@ export function createEar({ sampleRate }) {
     push(pcm, endMs, clipped) {
       const start = endMs - (pcm.length / sampleRate) * 1000;
       if (last != null && Math.abs(start - last) > 1000) {
-        clipStart = lastClip = -Infinity;
+        clipStart = lastClip = loudAt = -Infinity;
+        filled = counted = 0;
         forget();
       }
       last = endMs;
       if (clipped == null) {
         for (let i = 0; i < pcm.length; i++) if (full(pcm[i])) clipped = true;
       }
+      const before = lastClip;
+      if (clipped) lastClip = endMs;
+      filled = windows(pcm, endMs, whole, filled, () => {
+        levels[counted++ % SMOOTH] = measure(whole);
+        const level = quantile(levels, Math.min(counted, SMOOTH), QUIETEST);
+        if (endMs < lastClip + 2 * LAG && dB(level) - dB(background()) >= DETECT) loudAt = endMs;
+      });
       if (clipped) {
         // Start a fresh window so no tone or swell bridges the missing sound.
         // shortcut: after a full level window without three clean seconds, the gain may have changed.
-        if (start >= lastClip + LAG) {
-          clipStart = start;
-          loud = false;
-        }
-        lastClip = endMs;
+        if (start >= before + LAG) clipStart = start;
         const lasting = endMs - clipStart >= (1 - QUIETEST) * SMOOTH * HOP_S * 1000;
-        const known = state.background == null ? most : 10 ** (state.background / 10);
-        loud ||= lasting || state.noise || state.rise >= DETECT;
+        const known = background();
         forget(!lasting);
         if (lasting) most = known;
         passes.clear();
         return [];
       }
       const made = [];
-      for (let i = 0; i < pcm.length; ) {
-        const take = Math.min(size - fill, pcm.length - i);
-        buf.set(pcm.subarray(i, i + take), fill);
-        fill += take;
-        i += take;
-        if (fill === size) {
-          made.push(column(endMs - ((pcm.length - i + size / 2) / sampleRate) * 1000));
-          buf.copyWithin(0, hop);
-          fill = size - hop;
-        }
-      }
+      fill = windows(pcm, endMs, buf, fill, (at) => made.push(column(at)));
       return made;
     },
 

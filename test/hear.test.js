@@ -115,16 +115,32 @@ test('sustained clipping invalidates a learned background and only clean sound r
   assert.ok(ear.status().ready && Math.abs(ear.status().background + 65) <= 0.5);
 });
 
-test('a clip that cuts into a noise is a sound heard, and one in quiet is not', () => {
-  for (const level of [40, 60]) {
+test('clipping is a sound heard only when the level it is part of stands over the background', () => {
+  // What is loud, and what clips, as [from, to] in seconds; and whether that is a sound heard.
+  const cases = [
+    ['a clap in quiet', [], [[40, 40.01]], false],
+    ['three claps', [], [[40, 40.01], [42.7, 42.71], [45.4, 45.41]], false],
+    ['four seconds of clipping', [], [[40, 44]], false],
+    ['under six seconds of clipping', [], [[35.7, 41]], true],
+    ['a clip in a noise that is known', [[35, 50]], [[45, 45.01]], true],
+    ['a clip in a noise not yet known', [[35, 41]], [[40.2, 40.21]], true],
+    ['a clap well after a noise', [[25, 35]], [[45, 45.01]], false],
+  ];
+  const within = (spans, at) => spans.some(([a, b]) => at >= a && at < b);
+  for (const [name, noise, clips, heard] of cases) {
     const ear = createEar({ sampleRate: RATE });
-    ear.push(createSynth({ sampleRate: RATE, background: 40 }).render([], START, START, 35), START + 35_000);
-    ear.push(createSynth({ sampleRate: RATE, background: level }).render([], START, START + 35_000, 15), START + 50_000);
-    ear.push(new Float32Array(RATE / 10).fill(1), START + 50_100);
-    assert.equal(ear.status().clipping, true);
-    assert.equal(ear.status().loud, level === 60);
-    ear.push(new Float32Array(RATE / 10).fill(1), START + 50_200);
-    assert.equal(ear.status().loud, level === 60, 'a second clip straight after says the same');
+    const quiet = createSynth({ sampleRate: RATE, background: 40 });
+    const loud = createSynth({ sampleRate: RATE, background: 60 });
+    let said = false;
+    for (let s = 0; s < 60; s += 0.1) {
+      const at = START + s * 1000;
+      const pcm = (within(noise, s) ? loud : quiet).render([], START, at, 0.1);
+      for (let i = 0; i < pcm.length; i++) if (within(clips, s + i / RATE)) pcm[i] = (i >> 3) & 1 ? 1 : -1;
+      ear.push(pcm, at + 100);
+      if (s > 39) said ||= !!ear.status().loud;
+    }
+    assert.equal(said, heard, name);
+    assert.ok(!ear.status().loud, `${name}, long over`);
   }
 });
 

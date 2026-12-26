@@ -326,7 +326,12 @@ async function findRunways() {
 }
 
 // An answer only gets older, even when the clock is set back a little after a sleep.
-const aged = () => (held.age = Math.max(held.age ?? 0, ageOf(held, stamp())));
+function aged() {
+  const now = stamp();
+  const { age, ran } = held.known ?? { age: 0, ran: now.ran };
+  held.known = { age: Math.max(ageOf(held, now), age + (now.ran - ran) / 1000), ran: now.ran };
+  return held.known.age;
+}
 
 // Works out what will be heard from the newest answer, with the set and the settings as they are now,
 // and shows it. Only this does: for poll(), and for rework() when a setting has changed, which cannot
