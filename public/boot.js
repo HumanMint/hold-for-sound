@@ -15,3 +15,9 @@ addEventListener('load', () => setTimeout(() => {
   document.getElementById('word').textContent = "Didn't load";
   document.getElementById('then').textContent = `Reload the page.${error ? ` ${error}` : ''}`;
 }, 6000));
+
+// Some browsers scale container units twice at page zoom. Size even the failure message from the
+// banner's width in CSS pixels, before zoom. Write on the next frame as the type can change its height.
+new ResizeObserver(([{ target, contentRect }]) => {
+  requestAnimationFrame(() => target.style.setProperty('--banner-unit', `${contentRect.width / 100}px`));
+}).observe(document.getElementById('status'));
