@@ -37,8 +37,6 @@
 //       noise       true while the rise has stayed at or above 3 dB: something like an aircraft is audible
 //       clipping    true from when the input clips until 3 s after; absent otherwise. A clip starts the
 //                   smoothing again, so `rise` and `noise` know nothing of the sound around it.
-//       loud        true while the same rise with the clipped sound left in is 3 dB, or is a `noise`;
-//                   absent otherwise. It goes on through a clip. A clap alone is too short for it.
 //       expected    [{ hex, level, swing }]: aircraft predicted loud enough to hear now. `level` is the
 //                   prediction and `swing` is how much, in percent, its Doppler shift changed over the
 //                   last 30 s. Tones can only be pinned on an aircraft while that is changing.
@@ -72,6 +70,9 @@
 //                   approach more than SLIDE s from its track's), 'distance', or 'ambiguous' (it fits
 //                   another aircraft as well, and then it is neither's).
 //
+//   ear.whole() → { at, ready, signal, rise, noise }   The same as in status(), by the level alone and with
+//       the clipped sound left in, from a detector that clipping never starts again. `noise` includes the
+//       reading a noise ends on. It says whether there is something to hear, or quiet, and nothing else.
 //   ear.curve(hex, hz, fromMs, toMs, stepMs) → Float32Array   Where a tone emitted at `hz` by that
 //       aircraft is heard over a stretch of past and future time, to draw on the spectrogram and ahead
 //       of it. NaN where the aircraft has no track.
@@ -386,33 +387,35 @@ function fundamental(tones) {
 }
 
 // Whether there is something to hear, by the level alone: tick()'s noise detector, with a background of
-// its own, on sound that clipping has not been cut out of. Only evidence that there was a sound, never of
+// its own, on sound that clipping has not been cut out of. Only evidence of sound or of quiet, never of
 // what it was or how loud. A clap is too short to lift the level, and a longer noise goes on through one.
 function createMeter() {
   const recent = new Float32Array(SMOOTH);
   const memory = new Float32Array(MEMORY);
-  let frames, ticks, up, down, sunk, noise, loud;
-  function forget() {
+  let frames, ticks, up, down, sunk, noise, state;
+  function forget(at = null, signal = true) {
     frames = ticks = up = down = sunk = 0;
-    noise = loud = false;
+    noise = false;
+    state = { at, ready: false, signal, rise: 0, noise };
   }
   forget();
   return {
-    forget,
-    get loud() { return loud; },
-    push(power, off) {
+    forget: () => forget(),
+    get state() { return state; },
+    push(power, at, off) {
       recent[frames % SMOOTH] = power;
       if (++frames % TICK) return;
       const now = quantile(recent, Math.min(frames, SMOOTH), QUIETEST);
-      if (off || now < SILENT) return forget();
+      if (off || now < SILENT) return forget(at, false);
       memory[ticks % MEMORY] = now;
       const usual = quantile(memory, Math.min(ticks + 1, MEMORY), 0.2);
-      const rise = ++ticks >= WARMUP ? dB(now + 1e-15) - dB(usual + 1e-15) : NaN;
+      const ready = ++ticks >= WARMUP;
+      const rise = ready ? dB(now + 1e-15) - dB(usual + 1e-15) : NaN;
       sunk = rise <= -DROP ? sunk + 1 : 0;
-      if (sunk >= 3) return forget();
+      if (sunk >= 3) return forget(at);
       if (rise >= DETECT) (up++, (down = 0));
       else if (!(rise > DETECT - 1)) (down++, (up = 0));
-      loud = noise || up >= 2 || round(rise) >= DETECT; // the reading a noise ends on is still in `heard`
+      state = { at, ready, signal: true, rise: round(rise) ?? 0, noise: noise || up >= 2 }; // the reading it ends on still counts
       noise = noise ? down < 3 : up >= 2;
     },
   };
@@ -1077,10 +1080,8 @@ export function createEar({ sampleRate }) {
   return {
     quiet,
     forget: reset,
-    status: () => {
-      const s = last < lastClip + LAG ? { ...state, clipping: true } : state;
-      return meter.loud ? { ...s, loud: true } : s;
-    },
+    status: () => last < lastClip + LAG ? { ...state, clipping: true } : state,
+    whole: () => meter.state,
     observations: () => done.splice(0),
 
     mute(on) {
@@ -1097,7 +1098,7 @@ export function createEar({ sampleRate }) {
       }
       const before = lastClip;
       if (clipped) lastClip = endMs;
-      filled = windows(pcm, endMs, whole, filled, () => meter.push(measure(whole), off));
+      filled = windows(pcm, endMs, whole, filled, (at) => meter.push(measure(whole), at, off));
       if (clipped) {
         // Start a fresh window so no tone or swell bridges the missing sound.
         // shortcut: after a full level window without three clean seconds, the gain may have changed.
