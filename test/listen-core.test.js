@@ -754,6 +754,23 @@ test('a clip cannot erase a helicopter heard earlier in the same window', () => 
   assert.equal(r.warning(r.windows).state, 'hold');
 });
 
+test('a helicopter window can grow while a clip leaves the microphone with no samples', () => {
+  const r = rig();
+  const rotor = { hex: 'rotor1', category: 'A7', start: START, end: START + 56_000 };
+  r.windows = [rotor];
+  r.poll();
+  r.core.begin('mic', RATE);
+  r.listen(45, quiet());
+  r.listen(10, createSynth({ sampleRate: RATE, background: 65 }));
+  assert.ok(r.core.ear.status().rise >= 3);
+  r.core.hear(new Float32Array(128).fill(1), START + 55_008);
+  r.windows = [{ ...rotor, end: START + 95_000 }];
+  r.poll();
+  r.windows = [{ ...rotor, start: START + 57_000, end: START + 120_000 }];
+  r.listen(35, quiet());
+  assert.equal(r.warning(r.windows).state, 'hold');
+});
+
 test('clipping cancels quiet helicopter evidence and discards the pass being measured', () => {
   const r = rig({ slider: 60 });
   r.windows = [{ hex: 'rotor1', category: 'A7', start: START, end: START + 180_000 }];

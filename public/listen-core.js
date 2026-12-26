@@ -72,7 +72,7 @@ export function createCore({ load, save, send, clock = Date.now, changed = () =>
   let back = 0; // when flight data last turned fresh after being old: passes reaching back before it are not learned
   let cut = false; // flight data that was there has gone old, and not yet come back
   let gaps = []; // [[from, to], ...]: the stretches in which flight data was old. The last `to` is Infinity until it is fresh again
-  const quiet = new Map(); // negative evidence for current helicopter windows only
+  const quiet = new Map(); // what was heard and how long it stayed quiet in each helicopter window
   const clearQuiet = () => { quiet.clear(); send('hfs:audibility', { at: clock(), hexes: [] }); };
   const heard = []; // { at, rise } once a second: how far the sound was above the background
   const tones = new Map(); // hex -> { hz: [...], fundamental, confidence }: aircraft matched by pitch
@@ -216,7 +216,13 @@ export function createCore({ load, save, send, clock = Date.now, changed = () =>
       for (const [hex, spans] of guessed) if (spans.at(-1)[1] < feed.at - 600_000 || guessed.size > 500) guessed.delete(hex); // the engine keeps 10 min; the oldest go first
       if (feed.learned == null) own = feed.floor;
       forecast.update(feed);
-      if (!gate()) ear?.update(feed);
+      if (!gate()) {
+        ear?.update(feed);
+        if (quiet.size) {
+          const hexes = unheard(quiet, feed.windows, clock());
+          send('hfs:audibility', { at: seenAt, hexes });
+        }
+      }
       sync();
       return moved;
     },
