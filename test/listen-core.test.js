@@ -800,7 +800,9 @@ test('a clap only restarts the quiet, lasting clipping is heard for the whole wi
   assert.deepEqual(pass.core.list, []);
 });
 
-test('a noise that clips again and again before each reading still keeps the hold', () => {
+// A helicopter that is due throughout, and a room: `loud`, `clips` and `muted` are in blocks of a tenth
+// of a second. Returns the blocks at which the page may say that nothing is heard.
+function hovering(blocks, { loud, clips, muted = [0, 0] }) {
   let now = START;
   let evidence = null;
   const core = createCore({ load: () => null, save() {}, clock: () => now, send: (name, detail) => { if (name === 'hfs:audibility') evidence = detail; } });
@@ -808,16 +810,37 @@ test('a noise that clips again and again before each reading still keeps the hol
   const poll = () => core.update({ at: now, dataAt: now, env: 'outdoors', site: A, floor: 60, learned: null, trim: {}, tracks: [], windows });
   poll();
   core.begin('mic', RATE);
-  const [room, fan] = [quiet(), createSynth({ sampleRate: RATE, background: 60 })];
-  for (let b = 0; b < 1000; b++) {
-    const pcm = (b >= 350 && b < 410 ? fan : room).render([], now, now, 0.1);
-    const clip = [402, 412, 422, 432, 442].includes(b);
+  const [room, fan] = [createSynth({ sampleRate: RATE, background: 40 }), createSynth({ sampleRate: RATE, background: 60 })];
+  const hushed = [];
+  for (let b = 0; b < blocks; b++) {
+    const pcm = (b >= loud[0] && b < loud[1] ? fan : room).render([], now, now, 0.1);
+    const clip = clips.includes(b);
     if (clip) pcm.fill(1, 0, 2);
+    if (b === muted[0] && muted[1]) core.mute(true);
+    if (b === muted[1] && b) core.mute(false);
+    if (b >= muted[0] && b < muted[1]) pcm.fill(0);
     now += 100;
     core.hear(pcm, now, clip);
     if (b % 50 === 49) poll();
+    if (notHeard(windows, evidence, now)[0].notHeard) hushed.push(b);
   }
-  assert.equal(notHeard(windows, evidence, now)[0].notHeard, undefined);
+  return hushed;
+}
+
+test('a noise that clips again and again before each reading still keeps the hold', () => {
+  const hushed = hovering(1000, { loud: [350, 410], clips: [402, 412, 422, 432, 442] });
+  assert.equal(hushed.some((b) => b > 420), false);
+});
+
+test('a mute long before does not let a clip hide a noise', () => {
+  const hushed = hovering(1100, { muted: [400, 404], loud: [554, 607], clips: [601] });
+  assert.equal(hushed.some((b) => b > 620), false);
+});
+
+test('the hold is back on the reading that hears a noise, not on the next', () => {
+  const hushed = hovering(700, { loud: [557, 700], clips: [278] });
+  assert.equal(hushed.includes(600), true);
+  assert.equal(hushed.some((b) => b >= 612), false);
 });
 
 test('the first forecast takes a Hold that arrived before its flight data', () => {

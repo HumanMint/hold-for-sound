@@ -400,11 +400,11 @@ function createMeter() {
   return {
     forget,
     get loud() { return loud; },
-    push(power) {
+    push(power, off) {
       recent[frames % SMOOTH] = power;
       if (++frames % TICK) return;
       const now = quantile(recent, Math.min(frames, SMOOTH), QUIETEST);
-      if (now < SILENT) return forget();
+      if (off || now < SILENT) return forget();
       memory[ticks % MEMORY] = now;
       const usual = quantile(memory, Math.min(ticks + 1, MEMORY), 0.2);
       const rise = ++ticks >= WARMUP ? dB(now + 1e-15) - dB(usual + 1e-15) : NaN;
@@ -1097,7 +1097,7 @@ export function createEar({ sampleRate }) {
       }
       const before = lastClip;
       if (clipped) lastClip = endMs;
-      if (!off) filled = windows(pcm, endMs, whole, filled, () => meter.push(measure(whole)));
+      filled = windows(pcm, endMs, whole, filled, () => meter.push(measure(whole), off));
       if (clipped) {
         // Start a fresh window so no tone or swell bridges the missing sound.
         // shortcut: after a full level window without three clean seconds, the gain may have changed.
