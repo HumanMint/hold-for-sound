@@ -37,8 +37,8 @@
 //       noise       true while the rise has stayed at or above 3 dB: something like an aircraft is audible
 //       clipping    true from when the input clips until 3 s after; absent otherwise. A clip starts the
 //                   smoothing again, so `rise` and `noise` know nothing of the sound around it.
-//       loud        true when the level with the clipped sound left in stood 3 dB over the background in
-//                   the last 3 s; absent otherwise. A clap is too short for it.
+//       loud        true while the level with the clipped sound left in stands 3 dB over the background,
+//                   until 3 s after it was last 2 dB over; absent otherwise. A clap is too short for it.
 //       expected    [{ hex, level, swing }]: aircraft predicted loud enough to hear now. `level` is the
 //                   prediction and `swing` is how much, in percent, its Doppler shift changed over the
 //                   last 30 s. Tones can only be pinned on an aircraft while that is changing.
@@ -1070,7 +1070,9 @@ export function createEar({ sampleRate }) {
       filled = windows(pcm, endMs, whole, filled, () => {
         levels[counted++ % SMOOTH] = measure(whole);
         const level = quantile(levels, Math.min(counted, SMOOTH), QUIETEST);
-        if (endMs < lastClip + 2 * LAG && round(dB(level) - dB(base ?? most)) >= DETECT) loudAt = endMs;
+        const rise = dB(level) - dB(base ?? most);
+        // Like any noise, it goes on until it is a decibel under what started it.
+        if ((endMs < lastClip + 2 * LAG && round(rise) >= DETECT) || (endMs < loudAt + LAG && rise > DETECT - 1)) loudAt = endMs;
       });
       if (clipped) {
         // Start a fresh window so no tone or swell bridges the missing sound.
