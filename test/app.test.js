@@ -139,6 +139,28 @@ test('Hold and Now start together at the predicted arrival, even in a hidden tab
   assert.equal(when(), 'Now');
 });
 
+for (const fresh of [false, true]) {
+  test(`a Hold across a brief outage waits for a report past its end, returning ${fresh ? 'after' : 'before'} that end`, async (t) => {
+    let polls = 0;
+    const page = await open(t, { saved: saved(), answer() {
+      if (++polls === 1) return sky([jet(-2.6)]);
+      if (polls < 5) return new Promise(() => {});
+      return new Promise((done) => setTimeout(() => done(sky([jet(-7)], { took: fresh ? 2 : 0 })), fresh ? 2000 : 675));
+    } });
+    checkState(page, 'hold', 'Hold');
+    await page.advance(20_001);
+    checkState(page, '', 'No data');
+    await page.advance(fresh ? 1999 : 674);
+    if (!fresh) {
+      assert.equal(page.said().what, 'checking it is quiet');
+      await page.advance(4999);
+      checkState(page, 'hold', 'Hold');
+      await page.advance(1);
+    }
+    checkState(page, 'clear', 'Clear');
+  });
+}
+
 test('the hold goes into checking at its end and stays until confirmation runs out', async (t) => {
   const page = await once(t, [jet(-4)], { every: 60 });
   const end = Math.ceil(latest(page, 'status').until);
