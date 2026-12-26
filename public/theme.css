@@ -60,7 +60,7 @@
   --banner-unit: 1cqi; /* boot.js measures this even at page zoom */
   --text-count: min(clamp(4rem, min(var(--banner-unit) * 39, 72cqh - 5rem), 12rem), var(--banner-unit) * 39);
   --text-word: calc(var(--text-count) * 0.47);
-  --text-row: clamp(3.5rem, min(var(--banner-unit) * 12.5, 100cqh - 5.5rem, 17svh), 9rem);
+  --text-row: min(clamp(3.5rem, min(var(--banner-unit) * 12.5, 100cqh - 5.5rem, 17svh), 9rem), var(--text-line));
   /* A phone's row: "Heads up 0:00", the widest it has to hold, is 6.8 em with its mark and gap. */
   --text-line: calc(var(--banner-unit) * 14.5);
 }
