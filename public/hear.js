@@ -420,6 +420,7 @@ export function createEar({ sampleRate }) {
   const full = clipDetector(sampleRate);
   let clipStart = -Infinity;
   let lastClip = -Infinity;
+  let loud = false; // that clipping is a sound heard: it lasted long enough to lift the level, or cut into a noise
 
   // What is being heard. forget() clears all of this.
   let frames, ticks, cols, still, rises, event, up, down, sunk, state;
@@ -1004,7 +1005,7 @@ export function createEar({ sampleRate }) {
   return {
     quiet,
     forget,
-    status: () => last < lastClip + LAG ? { ...state, clipping: true, clipAt: lastClip } : state,
+    status: () => last < lastClip + LAG ? { ...state, clipping: true, loud } : state,
     observations: () => done.splice(0),
 
     mute(on) {
@@ -1025,10 +1026,14 @@ export function createEar({ sampleRate }) {
       if (clipped) {
         // Start a fresh window so no tone or swell bridges the missing sound.
         // shortcut: after a full level window without three clean seconds, the gain may have changed.
-        if (start >= lastClip + LAG) clipStart = start;
+        if (start >= lastClip + LAG) {
+          clipStart = start;
+          loud = false;
+        }
         lastClip = endMs;
-        const lasting = endMs - clipStart >= SMOOTH * HOP_S * 1000;
+        const lasting = endMs - clipStart >= (1 - QUIETEST) * SMOOTH * HOP_S * 1000;
         const known = state.background == null ? most : 10 ** (state.background / 10);
+        loud ||= lasting || state.noise || state.rise >= DETECT;
         forget(!lasting);
         if (lasting) most = known;
         passes.clear();

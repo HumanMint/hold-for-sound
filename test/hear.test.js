@@ -107,12 +107,25 @@ test('sustained clipping invalidates a learned background and only clean sound r
   for (let i = 1; i <= 300; i++) {
     ear.push(clipped, START + 60_000 + i * 100);
     assert.equal(ear.status().clipping, true);
-    assert.equal(ear.status().ready, i < 60);
-    if (i >= 60) assert.equal(ear.status().background, null);
+    assert.equal(ear.status().ready, i < 54);
+    if (i >= 54) assert.equal(ear.status().background, null);
   }
   const quieter = createSynth({ sampleRate: RATE, background: 35 });
   ear.push(quieter.render([], START, START + 90_000, 21), START + 111_000);
   assert.ok(ear.status().ready && Math.abs(ear.status().background + 65) <= 0.5);
+});
+
+test('a clip that cuts into a noise is a sound heard, and one in quiet is not', () => {
+  for (const level of [40, 60]) {
+    const ear = createEar({ sampleRate: RATE });
+    ear.push(createSynth({ sampleRate: RATE, background: 40 }).render([], START, START, 35), START + 35_000);
+    ear.push(createSynth({ sampleRate: RATE, background: level }).render([], START, START + 35_000, 15), START + 50_000);
+    ear.push(new Float32Array(RATE / 10).fill(1), START + 50_100);
+    assert.equal(ear.status().clipping, true);
+    assert.equal(ear.status().loud, level === 60);
+    ear.push(new Float32Array(RATE / 10).fill(1), START + 50_200);
+    assert.equal(ear.status().loud, level === 60, 'a second clip straight after says the same');
+  }
 });
 
 test('noise that goes on through clipping in the first 20 seconds is heard too', () => {
