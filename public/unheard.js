@@ -6,11 +6,12 @@ export const MIC_FRESH_MS = 2000;
 // A flight update alone moves the ends, but adds no listening time.
 export function unheard(known, windows, now, sample) {
   const before = new Map(known);
-  known.clear();
+  // Nor does a window missing from one update, such as while the warning level is moved, end what was heard in it.
+  if (sample !== undefined) known.clear();
   if (sample?.demo || sample?.stale) return [];
   const s = sample?.status;
   const fresh = s?.signal && s.at != null && now >= s.at && now - s.at <= MIC_FRESH_MS;
-  const sound = s?.clipping || (fresh && (s.rise >= 3 || s.noise || s.heard?.length));
+  const sound = fresh && (s.rise >= 3 || s.noise || s.heard?.length);
   const clean = fresh && s.ready && Number.isFinite(s.rise);
   const out = [];
   for (const w of windows) {
@@ -19,7 +20,8 @@ export function unheard(known, windows, now, sample) {
     const k = last && w.start < last.end ? last : {};
     k.end = w.end;
     known.set(w.hex, k);
-    if (w.start <= now && sound) k.heard = true;
+    // The clip itself, not the seconds its warning stays up.
+    if (w.start <= now && (sound || s?.clipAt >= w.start)) k.heard = true;
     if (k.heard) continue;
     if (w.start > now || w.lost || w.unsure || (sample !== undefined && !clean)) k.from = null;
     else if (clean) {

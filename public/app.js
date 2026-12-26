@@ -615,6 +615,9 @@ function render() {
   if (redo) return; // what there is to show is for the setting before: work() is about to run, and draws
   if (!site) return;
   if (lastData && setBack(ticked, stamp())) forget(); // never revive an old Clear between ticks
+  // A correction too small for that must not make the data look newer either.
+  const read = stamp();
+  if (held) lastData = Math.min(lastData, read.at - ageOf(held, read) * 1000);
   if (weather && !freshWeather(weather, Date.now())) clearWeather();
   // What it last knew must not greet whoever comes back, nor an error it is past waiting for.
   if (paused() !== resting) {
