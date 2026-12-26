@@ -137,7 +137,7 @@ test('clipping is a sound heard only when the level it is part of stands over th
       const pcm = (within(noise, s) ? loud : quiet).render([], START, at, 0.1);
       for (let i = 0; i < pcm.length; i++) if (within(clips, s + i / RATE)) pcm[i] = (i >> 3) & 1 ? 1 : -1;
       ear.push(pcm, at + 100);
-      if (s > 39) said ||= !!ear.status().loud;
+      if (s > 40) said ||= !!ear.status().loud;
     }
     assert.equal(said, heard, name);
     assert.ok(!ear.status().loud, `${name}, long over`);
@@ -155,7 +155,7 @@ test('a clipped noise that fades is heard until it is nearly gone, as any noise 
     assert.ok(ear.status().loud, `${s} s`);
   }
   ear.push(room(40, 64.1, 10), START + 74_100);
-  assert.ok(!ear.status().loud);
+  assert.equal(!!ear.status().loud, false, 'over');
 });
 
 test('muting, or learning the background again, forgets clipped sound too', () => {
@@ -163,14 +163,14 @@ test('muting, or learning the background again, forgets clipped sound too', () =
     const ear = createEar({ sampleRate: RATE });
     const quiet = createSynth({ sampleRate: RATE, background: 40 });
     ear.push(quiet.render([], START, START, 35), START + 35_000);
-    ear.push(Float32Array.from({ length: 6 * RATE }, (_, i) => ((i >> 3) & 1 ? 1 : -1)), START + 41_000);
-    ear.push(quiet.render([], START, START + 41_000, 0.1), START + 41_100);
-    assert.ok(ear.status().loud);
+    ear.push(Float32Array.from({ length: 8 * RATE }, (_, i) => ((i >> 3) & 1 ? 1 : -1)), START + 43_000);
+    ear.push(quiet.render([], START, START + 43_000, 0.1), START + 43_100);
+    assert.equal(!!ear.status().loud, true, 'heard');
     how(ear);
-    assert.ok(!ear.status().loud);
+    assert.equal(!!ear.status().loud, false, 'forgotten');
     back(ear);
-    ear.push(quiet.render([], START, START + 41_100, 0.4), START + 41_500);
-    assert.ok(!ear.status().loud);
+    ear.push(quiet.render([], START, START + 43_100, 0.4), START + 43_500);
+    assert.equal(!!ear.status().loud, false, 'forgotten');
   }
 });
 

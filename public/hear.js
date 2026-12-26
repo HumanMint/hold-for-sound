@@ -37,8 +37,8 @@
 //       noise       true while the rise has stayed at or above 3 dB: something like an aircraft is audible
 //       clipping    true from when the input clips until 3 s after; absent otherwise. A clip starts the
 //                   smoothing again, so `rise` and `noise` know nothing of the sound around it.
-//       loud        true while the level with the clipped sound left in stands 3 dB over the background,
-//                   until 3 s after it was last 2 dB over; absent otherwise. A clap is too short for it.
+//       loud        true while the same rise with the clipped sound left in is 3 dB, or is a `noise`;
+//                   absent otherwise. It goes on through a clip. A clap alone is too short for it.
 //       expected    [{ hex, level, swing }]: aircraft predicted loud enough to hear now. `level` is the
 //                   prediction and `swing` is how much, in percent, its Doppler shift changed over the
 //                   last 30 s. Tones can only be pinned on an aircraft while that is changing.
@@ -424,13 +424,17 @@ export function createEar({ sampleRate }) {
   const full = clipDetector(sampleRate);
   let clipStart = -Infinity;
   let lastClip = -Infinity;
-  // The level with the clipped sound left in: only evidence that there was something to hear, never of
-  // what or how loud. A clap is too short to lift it, and it goes on through the clips in a longer noise.
+  // The level with the clipped sound left in, and the same noise detector on it: only evidence that there
+  // was something to hear, never of what or how loud. A clap is too short to lift it, and it goes on
+  // through the clips in a longer noise.
   const whole = new Float32Array(size);
   const levels = new Float32Array(SMOOTH);
   let filled = 0;
   let counted = 0;
-  let loudAt = -Infinity; // when it last stood over the background with clipped sound in it
+  let over = 0; // readings in a row at DETECT or more, and those a decibel or more under it
+  let under = 0;
+  let noisy = false;
+  let loud = false;
 
   // What is being heard. forget() clears all of this.
   let frames, ticks, cols, still, rises, event, up, down, sunk, state;
@@ -464,8 +468,9 @@ export function createEar({ sampleRate }) {
   forget();
   // The microphone stopped, or was moved: nothing from before counts, the clipped sound included.
   function reset() {
-    clipStart = lastClip = loudAt = -Infinity;
-    filled = counted = 0;
+    clipStart = lastClip = -Infinity;
+    filled = counted = over = under = 0;
+    noisy = loud = false;
     forget();
   }
 
@@ -1049,7 +1054,7 @@ export function createEar({ sampleRate }) {
     forget: reset,
     status: () => {
       const s = last < lastClip + LAG ? { ...state, clipping: true } : state;
-      return last < loudAt + LAG ? { ...s, loud: true } : s;
+      return loud ? { ...s, loud } : s;
     },
     observations: () => done.splice(0),
 
@@ -1069,10 +1074,14 @@ export function createEar({ sampleRate }) {
       if (clipped) lastClip = endMs;
       filled = windows(pcm, endMs, whole, filled, () => {
         levels[counted++ % SMOOTH] = measure(whole);
-        const level = quantile(levels, Math.min(counted, SMOOTH), QUIETEST);
-        const rise = dB(level) - dB(base ?? most);
-        // Like any noise, it goes on until it is a decibel under what started it.
-        if ((endMs < lastClip + 2 * LAG && round(rise) >= DETECT) || (endMs < loudAt + LAG && rise > DETECT - 1)) loudAt = endMs;
+        if (counted % TICK) return;
+        const known = ticks >= WARMUP || most < Infinity;
+        const rise = known ? dB(quantile(levels, Math.min(counted, SMOOTH), QUIETEST)) - dB(base ?? most) : NaN;
+        if (rise >= DETECT) (over++, (under = 0));
+        else if (!(rise > DETECT - 1)) (under++, (over = 0));
+        // The reading a noise ends on still counts, as it does in `heard`.
+        loud = noisy || over >= 2 || round(rise) >= DETECT;
+        noisy = noisy ? under < 3 : over >= 2;
       });
       if (clipped) {
         // Start a fresh window so no tone or swell bridges the missing sound.
