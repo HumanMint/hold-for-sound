@@ -46,6 +46,17 @@ test('demo, stale, startup, missing signal, missing audio and interrupted listen
   assert.deepEqual(unheard(known, [win], 24_000, sample(24_000)), []);
 });
 
+test('a long clip keeps a sound through relearning but never into another window', () => {
+  for (const later of [false, true]) {
+    const known = new Map();
+    unheard(known, [{ ...win, end: 8000 }], 0, sample(0, { rise: 5 }));
+    for (let at = 1000; at <= 6000; at += 1000) unheard(known, [win], at, sample(at, { clipping: true }));
+    const windows = later ? [{ ...win, start: 9000 }] : [win];
+    unheard(known, windows, 10_000, sample(10_000, { ready: false }));
+    assert.deepEqual(run(known, 25_000, 50_000, windows), later ? ['rotor1'] : []);
+  }
+});
+
 test('never downgrades estimates, uncertain windows, jets or future windows', () => {
   for (const w of [{ ...win, lost: true }, { ...win, unsure: true }, { ...win, category: 'A3' }, { ...win, start: 50_000 }]) {
     assert.deepEqual(run(new Map(), 0, 40_000, [w]), []);
