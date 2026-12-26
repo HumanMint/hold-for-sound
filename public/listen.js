@@ -17,7 +17,7 @@
 import { BINS } from './hear.js';
 import { createCore } from './listen-core.js';
 import { easeOut, morph } from './map-geo.js';
-import { layout, LOW, curve, UNCHANGED, heardOver, levelY, pitchY, shade, rowBins, ticks, levelAt, runs, held, series, place, untrimmed, createClock, say, PROBLEMS, explain, recap, fittedLines, fitLabel, triedLines } from './listen-view.js';
+import { labelSpace, layout, LOW, curve, UNCHANGED, heardOver, levelY, pitchY, shade, rowBins, ticks, levelAt, runs, held, series, place, untrimmed, createClock, say, PROBLEMS, explain, recap, fittedLines, fitLabel, triedLines } from './listen-view.js';
 
 const box = document.getElementById('listen');
 const put = (el, text) => {
@@ -436,15 +436,19 @@ function draw() {
   };
   // Words on a plate of the panel's colour, so they read over whatever is underneath. `x` is the left
   // edge, or the right edge or the middle with `align`; `y` is the middle of the line.
+  const labels = labelSpace(W, base, row, k);
+  const fits = [];
   const write = (text, x, y, colour, weight = 500, align = 0) => {
     const w = widthOf(text, weight);
-    const left = Math.round(x - w * align);
+    const left = labels.take(x - w * align, y, w);
+    if (left == null) return false;
     c.globalAlpha = 0.85;
     c.fillStyle = paint.panel;
     c.fillRect(left - 3 * k, Math.round(y - row / 2), w + 6 * k, row);
     c.globalAlpha = 1;
     c.fillStyle = colour;
     c.fillText(text, left, y);
+    return true;
   };
 
   c.clearRect(0, 0, W, H);
@@ -495,6 +499,7 @@ function draw() {
   for (const [i, h] of heard.entries()) {
     if (h.at >= from) swell.push([X(h.at), levelY(heardOver(h.rise, floor, feed.learned), level)]);
     if (swell.length && (i === heard.length - 1 || heard[i + 1].at - h.at > 2500)) {
+      labels.peaks(swell);
       trace(swell, true);
       c.fill();
       swell = [];
@@ -504,13 +509,15 @@ function draw() {
   for (const s of shapes) {
     // Thinner if it never reaches the warning level, and dotted while it is an estimate of an aircraft the feed has lost.
     pen(s.chosen ? 2.5 : s.loud ? 1.5 : 1, s.chosen ? paint.accent : paint.ink, s.plane.lost ? [1, 4] : []);
-    for (const points of s.lines) trace(points), c.stroke();
+    for (const points of s.lines) {
+      labels.peaks(points);
+      trace(points);
+      c.stroke();
+    }
   }
   c.restore();
   pen(1, paint['ink-2']);
   rule(0, crisp(levelY(0, level)), W, crisp(levelY(0, level)));
-  write('Warning level', W - 5 * k, levelY(0, level) - row / 2 - k, paint['ink-2'], 500, 1);
-  if (!old) write('+20 dB', W - 5 * k, levelY(20, level) - row / 2 - k, paint['ink-2'], 500, 1);
 
   // When the page expects to be holding: the same moments the banner counts down to.
   c.fillStyle = paint.hold;
@@ -530,13 +537,17 @@ function draw() {
       for (const loud of plane ? runs(plane, from, to, floor - 15) : []) {
         for (const hz of series(tone)) {
           let down = false;
+          const points = [];
           c.beginPath();
           ear.curve(hex, hz, loud[0].at, loud.at(-1).at, 500).forEach((heardHz, i) => {
             const y = pitchY(heardHz, pitch);
             if (!(y > pitch.y && y < pitch.y + pitch.h)) return (down = false);
-            c[down ? 'lineTo' : 'moveTo'](X(loud[0].at + i * 500), y);
+            const x = X(loud[0].at + i * 500);
+            points.push([x, y]);
+            c[down ? 'lineTo' : 'moveTo'](x, y);
             down = true;
           });
+          labels.peaks(points);
           // Dashed, so that the sound itself shows through the gaps.
           pen(3.5, paint.panel, [4, 7]);
           c.stroke();
@@ -550,6 +561,7 @@ function draw() {
       if (fit.to < from) continue;
       const lines = fittedLines(fit).map((line) => line.map(([at, hz]) => [X(at), pitchY(hz, pitch)]));
       for (const line of lines) {
+        labels.peaks(line);
         c.beginPath();
         line.forEach(([x, y], i) => c[i ? 'lineTo' : 'moveTo'](x, y));
         pen(3.5, paint.panel, [1, 3]);
@@ -559,9 +571,7 @@ function draw() {
       }
       const top = lines.reduce((a, b) => (b.at(-1)[1] < a.at(-1)[1] ? b : a));
       const [x, y] = top.at(-1);
-      const text = fitLabel(fit, now);
-      const w = widthOf(text, 500);
-      write(text, Math.min(x + 6 * k, W - w - 6 * k), Math.max(pitch.y + row / 2, y - row), paint.ink);
+      fits.push({ text: fitLabel(fit, now), x: x + 6 * k, y });
     }
     c.restore();
   }
@@ -577,6 +587,13 @@ function draw() {
     c.fillRect(xNow + k, 0, W, rail.y + rail.h);
     c.globalAlpha = 1;
   }
+
+  const high = levelY(20, level) - row / 2 - k;
+  if (old) {
+    const text = feed.dataAt === 0 ? 'No flight data for this location yet.' : `No flight data since ${new Date(feed.dataAt ?? feed.at).toLocaleTimeString('en-GB')}`;
+    if (!write(text, xNow + 8 * k, high, paint.ink, 700)) write('No flight data', xNow + 8 * k, high - row, paint.ink, 700);
+  } else write('+20 dB', W - 5 * k, high, paint['ink-2'], 500, 1);
+  write('Warning level', W - 5 * k, levelY(0, level) - row / 2 - k, paint['ink-2'], 500, 1);
 
   // Names, each on a pole standing on the loudest moment of its aircraft's pass.
   const flags = shapes
@@ -596,17 +613,15 @@ function draw() {
     if (!f.s || !rowOf.has(f.hex)) continue;
     const y = pitch.y + rowOf.get(f.hex) * row + row / 2 + 2 * k;
     const colour = f.s.chosen ? paint.accent : old ? paint['ink-2'] : paint.ink;
+    if (!write(f.text, f.x, y, colour, f.s.chosen ? 700 : 500)) continue;
     c.globalAlpha = f.s.chosen ? 1 : 0.4;
     pen(1, colour);
     rule(crisp(f.s.x), y + row / 2, crisp(f.s.x), Math.max(f.s.y, level.y));
     c.globalAlpha = 1;
-    write(f.text, f.x, y, colour, f.s.chosen ? 700 : 500);
     view.hits.push({ hex: f.hex, x0: f.x - 8 * k, x1: f.x + f.w + 8 * k, y0: y - row / 2 - 4 * k, y1: y + row / 2 + 4 * k });
   }
 
-  if (old) write(feed.dataAt === 0 ? 'No flight data for this location yet.' : `No flight data since ${new Date(feed.dataAt ?? feed.at).toLocaleTimeString('en-GB')}`, xNow + 8 * k, levelY(20, level) - row / 2 - k, paint.ink, 700);
-
-  // The spectrogram's own labels go over anything that has slid under them.
+  // The pitch scale and fitted labels use the space left beside the names.
   if (view.tape) {
     pen(1, paint['ink-2']);
     for (const [hz, text] of [[100, '100 Hz'], [1000, '1 kHz']]) {
@@ -615,6 +630,12 @@ function draw() {
       write(text, 9 * k, y, paint['ink-2']);
     }
     if (source === 'demo') write('Demo sound', 9 * k, pitch.y + row / 2 + 2 * k, paint.ink, 700);
+  }
+
+  for (const { text, x, y } of fits) {
+    for (const at of [Math.max(row / 2, y - row), y + row, y + 2 * row]) {
+      if (at + row / 2 <= pitch.h && write(text, x, at, paint.ink)) break;
+    }
   }
 
   // The minutes either side of now.
