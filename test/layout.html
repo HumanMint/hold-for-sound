@@ -99,6 +99,14 @@ frame.onload = async () => {
   check(rect('#where').width >= 120, 'Marks crowded out the set name');
   check(rect('h1').bottom <= rect('#where').top, 'Set name covers the title');
   check(rect('h1').right <= rect('.actions').left || rect('h1').bottom <= rect('.actions').top, 'Marks cover the title');
+  frame.width = 360;
+  for (const [size, zoom] of [[32, 1], [16, 2]]) {
+    root.style.fontSize = size + 'px';
+    root.style.zoom = zoom;
+    for (const button of doc.querySelectorAll('#marks button')) {
+      check(button.scrollHeight <= button.clientHeight + 1, 'Mark too short for its words');
+    }
+  }
   result.textContent = 'Passed';
 };
 frame.srcdoc = `<!doctype html><html data-started>
