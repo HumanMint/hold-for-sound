@@ -246,7 +246,7 @@ export function createShare({ post, storage, locks, announce = () => {}, changed
     const allowed = new Set();
     for (const col of cols) {
       if (!Number.isSafeInteger(col.at) || col.at < active.at(-1)) continue;
-      while (active.length && active[0] <= col.at - HOUR_MS) active.shift();
+      while (active.length && active[0] < col.at - HOUR_MS) active.shift(); // an hour counted with both ends in it
       if (active.length >= NOISE_LIMIT) continue;
       active.push(col.at);
       allowed.add(col);
