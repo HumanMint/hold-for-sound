@@ -5,6 +5,7 @@ import { mkdtempSync, readdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createShare, coarse, BANDS, LO, STEP, BEFORE_MS, AFTER_MS, AFTER_MARK_MS, NOISE_MS, AROUND_MS, NOISE_HOUR_MS } from '../public/share-core.js';
+import { sharingBrowser } from './fixtures/sharing.mjs';
 import { createCore } from '../public/listen-core.js';
 import { createSynth } from '../public/synth.js';
 import { BINS, FREQS } from '../public/hear.js';
@@ -34,6 +35,7 @@ const jet = (hex, over) => (now) => {
 function rig({ answer = () => ({ ok: true }), ...options } = {}) {
   const r = { now: START, posts: [], said: [], full: 0 };
   r.share = createShare({
+    ...sharingBrowser().tab(),
     clock: () => r.now,
     announce: (id, since) => { r.said.push(id); r.since = since; },
     changed: () => r.full++,
@@ -899,6 +901,7 @@ test('turning sharing off and on keeps the rolling hour of unexplained noise spe
       await r.share.flush();
     }
     r.share.stop();
+    await Promise.resolve();
   }
   assert.equal(r.columns().length, 7200);
   r.now = START + 3600_000;
@@ -1004,9 +1007,8 @@ test('a quiet spell cannot free the hourly allowance early for buffered noise', 
 });
 
 test('a second sharing tab cannot free allowance for sound buffered in the first', async () => {
-  let saved;
-  const storage = { getItem: () => saved, setItem: (_, value) => { saved = value; } };
-  const r = rig({ storage });
+  const browser = sharingBrowser();
+  const r = rig(browser.tab());
   r.share.start();
   const core = createCore({ load: () => null, save() {}, send() {}, clock: () => r.now });
   core.share(r.since, (d) => r.share.heard(d));
@@ -1030,11 +1032,11 @@ test('a second sharing tab cannot free allowance for sound buffered in the first
   r.now = START + 3566_000;
   core.begin('mic', RATE);
   for (let s = 3566; s < 3648; s++) play(s >= 3623);
-  const other = rig({ storage });
+  const other = rig(browser.tab());
   other.now = START + 3648_200;
-  const before = saved;
+  const before = browser.times;
   other.share.start();
-  const after = saved;
+  assert.deepEqual(browser.times, before);
   // The reading at 3649 s wants columns from 3619 s. None are free before 3626 s.
   play(true);
   play(true);
@@ -1042,30 +1044,171 @@ test('a second sharing tab cannot free allowance for sound buffered in the first
   const columns = r.columns();
   assert.equal(columns.filter((c) => c.at < START + 3626_000).length, 7200);
   assert.equal(columns[7200].at, START + 3626_000);
-  assert.ok(after === before, 'starting another tab cannot prune the shared allowance');
+  assert.deepEqual(browser.faults, []);
 });
 
-test('interleaved tabs count coincident columns twice and restore missing reservations', async () => {
-  let saved = JSON.stringify(Array.from({ length: 6872 }, (_, i) => START - 1000_000 + i * 125));
-  const storage = { getItem: () => saved, setItem: (_, value) => { saved = value; } };
-  const a = rig({ storage });
-  const b = rig({ storage });
+// For noise alone, count every column, including identical timestamps in two tabs.
+function withinAllowance(browser, tabs, initial = []) {
+  const times = initial.concat(tabs.flatMap((r) => r.columns().map((c) => c.at))).sort((a, b) => a - b);
+  for (let i = 7200; i < times.length; i++) assert.ok(times[i] - times[i - 7200] >= 3600_000, 'more than 7200 in a rolling hour');
+  assert.ok(browser.times.length <= 7200);
+  assert.deepEqual(browser.faults, []);
+  return times.length;
+}
+
+const noisy = () => ({ noise: true });
+
+test('two tabs reaching twenty seconds together cannot spend the same 160 columns', async () => {
+  const initial = Array.from({ length: 7040 }, (_, i) => START - 900_000 + i * 125);
+  const browser = sharingBrowser(initial);
+  const first = browser.tab();
+  const b = rig(browser.tab());
+  const save = first.storage.setItem;
+  let simultaneous = true;
+  first.storage.setItem = (key, value) => {
+    // Run the other tab between the read and write of the first.
+    if (simultaneous) {
+      simultaneous = false;
+      hear(b, 20, 20, noisy);
+    }
+    save(key, value);
+  };
+  const a = rig(first);
   a.share.start();
   b.share.start();
-  const noise = () => ({ noise: true });
-  hear(a, 1, 20, noise);
-  hear(b, 1, 20, noise);
-  const earlier = saved;
-  hear(a, 21, 21, noise);
-  const full = saved;
-  assert.equal(JSON.parse(full).length, 7200);
-  hear(b, 21, 21, noise);
-  // A delayed write loses the final eight reservations. The next read must repair it.
-  saved = earlier;
-  hear(b, 22, 22, noise);
-  assert.ok(saved === full, 'restore the original times, without spending the last eight twice');
-  hear(a, 22, 22, noise);
+  hear(b, 1, 19, noisy);
+  hear(a, 1, 20, noisy);
+  await Promise.all([a.share.flush(), b.share.flush()]);
+  assert.equal(withinAllowance(browser, [a, b], initial), 7200);
+  assert.deepEqual([a.columns().length, b.columns().length], [160, 0]);
+});
+
+test('a third tab cannot backfill 3619 s after the holder has spent through 3649 s', async () => {
+  const browser = sharingBrowser();
+  const [a, c, b] = [rig(browser.tab()), rig(browser.tab()), rig(browser.tab())];
+  a.share.start();
+  hear(a, 26.875, 475.875, noisy); // from 26 s
+  await a.share.flush();
+  a.share.stop();
+  await Promise.resolve();
+  c.now = START + 475_875;
+  c.share.start();
+  hear(c, 476.875, 925.875, noisy);
+  await c.share.flush();
+  assert.equal(a.columns().length + c.columns().length, 7200);
+  b.now = START + 3566_000;
+  b.share.start();
+  // C has no columns for the start of this noise. Its later reservations
+  // expire seven seconds of allowance still needed by B's buffered sound.
+  hear(c, 3567, 3618);
+  hear(c, 3619, 3633, (s) => ({ noise: s >= 3630 }), { columns: [] });
+  hear(c, 3634, 3649, noisy);
+  await c.share.flush();
+  hear(b, 3567, 3629);
+  hear(b, 3630, 3649, noisy);
+  await b.share.flush();
+  assert.equal(c.columns()[3600].at, START + 3633_125);
+  const sent = [a, b, c].flatMap((r) => r.columns());
+  assert.equal(sent.filter((col) => col.at < START + 3626_000).length, 7200);
+  assert.equal(b.columns().length, 0);
+  withinAllowance(browser, [a, b, c]);
+});
+
+test('an older tab cannot restore expired times or reserve behind a newer clock', async () => {
+  const browser = sharingBrowser();
+  const a = rig(browser.tab());
+  const b = rig(browser.tab());
+  a.share.start();
+  hear(a, 1, 900, noisy);
+  await a.share.flush();
+  b.now = START + 3582_000;
+  b.share.start();
+  hear(b, 3583, 3602, noisy); // only the first 16 reservations are an hour old
+  hear(a, 901, 902, noisy);
   await a.share.flush();
   await b.share.flush();
-  assert.deepEqual([a.columns().length, b.columns().length], [168, 160]);
+  withinAllowance(browser, [a, b]);
+  a.share.stop();
+  b.share.stop();
+  await Promise.resolve();
+  b.now = START + 7220_000;
+  b.share.start();
+  hear(b, 7221, 7240, noisy);
+  await b.share.flush();
+  b.share.stop();
+  await Promise.resolve();
+  const saved = browser.times;
+  assert.equal(saved.length, 160);
+  a.share.start();
+  hear(a, 903, 922, noisy);
+  await a.share.flush();
+  assert.deepEqual(browser.times, saved);
+  assert.equal(a.columns().length, 7200);
+  withinAllowance(browser, [a, b]);
+});
+
+test('without a lock only aircraft and marks can trigger a spectrogram', async () => {
+  for (const locks of [undefined, { request: async () => { throw Error(); } }, { request: async (_, __, take) => take(null) }]) {
+    const browser = sharingBrowser();
+    const r = rig({ ...browser.tab(), locks });
+    r.share.start();
+    hear(r, 1, 80, noisy);
+    await r.share.flush();
+    assert.equal(r.columns().length, 0);
+    r.share.mark(true);
+    hear(r, 81, 250, (s) => s === 200 ? expecting : {});
+    await r.share.flush();
+    assert.deepEqual(stretches(r), [[50.125, 50.125, 140, 720], [170, 170, 230, 481]]);
+    assert.deepEqual(browser.faults, []);
+  }
+});
+
+test('a late lock grant cannot enable a replacement session', async () => {
+  const browser = sharingBrowser();
+  let grant;
+  const locks = { request: (_, __, take) => new Promise((resolve) => { grant = () => resolve(take({})); }) };
+  const r = rig({ ...browser.tab(), locks });
+  r.share.start();
+  const late = grant;
+  r.share.start();
+  late();
+  hear(r, 1, 30, noisy);
+  await r.share.flush();
+  assert.equal(r.columns().length, 0);
+  assert.deepEqual(browser.faults, []);
+});
+
+test('random tab handoffs and clock differences respect every rolling hour', async () => {
+  const browser = sharingBrowser();
+  const tabs = Array.from({ length: 3 }, () => rig(browser.tab()));
+  let seed = 2317;
+  const pick = (n) => Math.floor((seed = seed * 16807 % 2147483647) * n / 2147483647);
+  for (let s = 0; s < 8000; s += 120) {
+    const first = pick(3);
+    for (let i = 0; i < 3; i++) {
+      const r = tabs[(first + i) % 3];
+      r.now = START + (s + pick(181) - 90) * 1000;
+      r.share.start();
+    }
+    for (const r of tabs) {
+      const start = (r.now - START) / 1000;
+      hear(r, start + 1, start + 20 + pick(101), noisy);
+      await r.share.flush();
+      r.share.stop();
+    }
+  }
+  assert.ok(withinAllowance(browser, tabs) > 14_400);
+  assert.ok(tabs.every((r) => r.columns().length));
+});
+
+test('an oversized allowance retains the latest 7200 times and stays full', async () => {
+  const initial = Array.from({ length: 14_400 }, (_, i) => START - 1800_000 + i * 125);
+  const browser = sharingBrowser(initial);
+  const a = rig(browser.tab());
+  a.share.start();
+  hear(a, 1, 20, noisy);
+  await a.share.flush();
+  assert.deepEqual(browser.times, initial.slice(-7200));
+  assert.deepEqual(browser.faults, []);
+  assert.equal(a.columns().length, 0);
 });
