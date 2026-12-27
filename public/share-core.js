@@ -9,7 +9,8 @@
 // is not an audio recording, but loud sounds near the microphone, speech among them, do show in
 // it, and the page says so beside its switch. Nothing finer may be added.
 //
-//   const share = createShare({ post, announce, changed, trimmed, clock })
+//   const share = createShare({ post, announce, changed, trimmed, clock, storage })
+//       storage         local storage for the last hour of unexplained noise times only
 //       post(text, signal)   sends one batch. A promise of the server's answer: { full: true } when
 //                       its log has no more room, { spec: false } when it has none for spectrogram
 //                       (log.js), anything else once the batch is dealt with. It rejects when the batch
@@ -157,7 +158,7 @@ const newId = () => [...crypto.getRandomValues(new Uint8Array(8))].map((byte) =>
 
 // `room` is the most characters in one batch and `max` the most kept waiting while the network is
 // down: at a busy airport about 20 minutes of them, 4 MB.
-export function createShare({ post, announce = () => {}, changed = () => {}, trimmed = () => {}, clock = Date.now, id = newId, room = 30_000, max = 4_000_000 }) {
+export function createShare({ post, storage, announce = () => {}, changed = () => {}, trimmed = () => {}, clock = Date.now, id = newId, room = 30_000, max = 4_000_000 }) {
   let session = null; // while sharing: { id, since, n, pending, sending, off }: `since` when it began, `pending` and
   // `sending` a batch not yet through and the sending of it, `off` what cancels that
   let queue = []; // records waiting to be sent, as { text, keep }
@@ -191,11 +192,10 @@ export function createShare({ post, announce = () => {}, changed = () => {}, tri
   // Stretches that touch or overlap are one: a column is never sent twice, and one that follows the
   // last column sent carries on that column's stretch.
   let ring = []; // { at, measured, bytes }, the newest last
-  let wanted = null; // latest stretch around aircraft and marks
-  let noiseWanted = null; // around unexplained noise, while the hour's allowance lasts
+  const wanted = []; // disjoint stretches around aircraft and marks
+  const noiseWanted = []; // around unexplained noise, while the hour's allowance lasts
   let noiseFrom = null; // when the unexplained noise going on now began
-  // The allowance belongs to the page, across sharing sessions. Keep only times.
-  const spent = []; // `at` of each column sent in the last hour for unexplained noise alone
+  let spent = []; // times only, across sharing sessions and reloads
   let sentTo = 0; // `at` of the last column put in a record
   let stretch = 0; // when the stretch it belongs to began
   let chunk = []; // the columns of the record being filled
@@ -213,36 +213,74 @@ export function createShare({ post, announce = () => {}, changed = () => {}, tri
     sentTo = col.at;
     if (chunk.length === CHUNK) cut();
   }
-  // Whether a column may be sent for unexplained noise: the hour's allowance is not used up.
-  function spend(col) {
-    while (spent.length && spent[0] <= col.at - HOUR_MS) spent.shift();
-    if (spent.length >= (NOISE_HOUR_MS / 1000) * COLUMNS_S) return false;
-    spent.push(col.at);
-    return true;
+  // Reserve the noise columns together before queuing them. If the allowance cannot
+  // be read or saved, aircraft and marks still work but no noise alone can be sent.
+  function reserve(cols, now) {
+    const key = 'hfs:noise-hour';
+    const allowed = new Set();
+    try {
+      const times = storage ? JSON.parse(storage.getItem(key) ?? '[]') : spent;
+      if (!Array.isArray(times) || !times.every(Number.isSafeInteger)) return allowed;
+      const active = times.filter((at) => at > now - HOUR_MS);
+      for (const col of cols) {
+        while (active.length && active[0] <= col.at - HOUR_MS) active.shift();
+        if (active.length >= (NOISE_HOUR_MS / 1000) * COLUMNS_S) continue;
+        active.push(col.at);
+        allowed.add(col);
+      }
+      if (allowed.size || active.length !== times.length) {
+        active.sort((a, b) => a - b);
+        storage?.setItem(key, JSON.stringify(active));
+      }
+      spent = active;
+      return allowed;
+    } catch {
+      return new Set();
+    }
   }
+
   // Both the measurement and the whole millisecond recorded for it must fit.
-  const inside = (range, col) => range && Math.min(col.at, col.measured) >= range.from && Math.max(col.at, col.measured) <= range.to;
+  const inside = (ranges, col) => ranges.some(({ from, to }) => Math.min(col.at, col.measured) >= from && Math.max(col.at, col.measured) <= to);
+  function capture(cols) {
+    const noise = cols.filter((col) => col.at > sentTo && !inside(wanted, col) && inside(noiseWanted, col));
+    const allowed = noise.length && reserve(noise, noise[0].at);
+    for (const col of cols) {
+      if (col.at <= sentTo) continue;
+      if (inside(wanted, col) || (allowed && allowed.has(col))) take(col);
+      else cut();
+    }
+  }
+
   function want(from, to, noise = false) {
     if (!session.spec) return;
-    // A delayed reading may bring columns from before this stretch. Only overlapping
-    // windows may run together, otherwise the gap between them is private.
-    const last = noise ? noiseWanted : wanted;
-    const range = last && from <= last.to && to >= last.from
-      ? { from: Math.min(from, last.from), to: Math.max(to, last.to) }
-      : { from, to };
-    if (noise) noiseWanted = range;
-    else wanted = range;
-    for (const col of ring) if (col.at > sentTo && inside(range, col) && (!noise || spend(col))) take(col);
+    // A mark can arrive ahead of queued sound. Merge only overlapping stretches,
+    // keeping earlier ones until the measurements themselves pass their ends.
+    const ranges = noise ? noiseWanted : wanted;
+    for (let i = ranges.length - 1; i >= 0; i--) {
+      const r = ranges[i];
+      if (from > r.to || to < r.from) continue;
+      from = Math.min(from, r.from);
+      to = Math.max(to, r.to);
+      ranges.splice(i, 1);
+    }
+    ranges.push({ from, to });
+    capture(ring);
   }
-  function column({ at, db }) {
-    if (!session.spec) return;
-    const col = { at: Math.round(at), measured: at, bytes: Uint8ClampedArray.from(db, (v) => (v - LO) / STEP) }; // rounded, and held to 0 to 255
-    ring.push(col);
-    if (ring.length > RING) ring.shift();
-    if (col.at <= sentTo) return;
-    if (inside(wanted, col) || (inside(noiseWanted, col) && spend(col))) take(col);
-    else cut();
+
+  function recordColumns(columns) {
+    if (!session.spec || !columns.length) return;
+    const fresh = columns.map(({ at, db }) => ({
+      at: Math.round(at), measured: at, bytes: Uint8ClampedArray.from(db, (v) => (v - LO) / STEP),
+    }));
+    capture(fresh);
+    ring.push(...fresh);
+    if (ring.length > RING) ring.splice(0, ring.length - RING);
+    const last = fresh.at(-1).measured;
+    for (const ranges of [wanted, noiseWanted]) {
+      for (let i = ranges.length - 1; i >= 0; i--) if (ranges[i].to < last) ranges.splice(i, 1);
+    }
   }
+
   // The server has no more room for spectrogram: none is kept or sent for the rest of the session.
   function unspec() {
     session.spec = false;
@@ -285,7 +323,8 @@ export function createShare({ post, announce = () => {}, changed = () => {}, tri
     session.off.abort();
     session = null;
     [queue, bulk, waiting, ring, chunk, sentTo] = [[], [], 0, [], [], 0];
-    wanted = noiseWanted = noiseFrom = null;
+    wanted.length = noiseWanted.length = 0;
+    noiseFrom = null;
     announce(null);
     if (full) changed();
   }
@@ -321,6 +360,7 @@ export function createShare({ post, announce = () => {}, changed = () => {}, tri
       if (session) end();
       session = { id: id(), since: clock(), n: 0, pending: null, sending: null, off: new AbortController(), spec: true };
       [key, micAt] = ['', 0];
+      reserve([], session.since);
       if (feed) place();
       recordStatus();
       announce(session.id, session.since);
@@ -392,7 +432,11 @@ export function createShare({ post, announce = () => {}, changed = () => {}, tri
       // Or noise it takes for an aircraft, with none to explain it: once it has gone on for NOISE_MS.
       noiseFrom = noise ? (noiseFrom ?? at - 1000) : null; // from the start of its first second
       if (noise && !aircraft && at - noiseFrom >= NOISE_MS) want(noiseFrom - AROUND_MS, at + AROUND_MS, true);
-      for (const col of columns) column(col);
+      recordColumns(columns);
+      // Age out the allowance even in quiet, but the oldest buffered column can
+      // still be wanted when the next noise reaches 20 s.
+      const oldest = ring[0]?.at ?? at;
+      if (spent.length && spent[0] <= oldest - HOUR_MS) reserve([], oldest);
     },
 
     mark(heard) {

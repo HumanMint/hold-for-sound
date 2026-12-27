@@ -11,8 +11,9 @@
 //                         `hfs:heard` (app.js describes it). It changes nothing here.
 //   core.update(detail) → true if this is another set or environment than the last. Every `hfs:update`.
 //   core.begin(kind, sampleRate)    start listening to 'mic' or 'demo'        core.stop()
-//   core.hear(pcm, endMs, clipped, afterSwitch) → the spectrogram columns that audio completed.
+//   core.hear(pcm, endMs, clipped, afterSwitch, channel) → the spectrogram columns that audio completed.
 //                         afterSwitch is false for queued audio from before consent.
+//                         After a gap the worklet sends separate 'display' and 'share' blocks.
 //   core.share(since, submit)    start a separate detector at consent, or discard it with null
 //   core.forget()         throw away what was learned at this set
 //   core.again()          learn the background again (the microphone was moved)
@@ -329,9 +330,13 @@ export function createCore({ load, save, send, clock = Date.now, changed = () =>
       if (!stale()) sharing?.ear?.update(feed);
     },
 
-    hear(pcm, endMs, clipped, afterSwitch = true) {
+    hear(pcm, endMs, clipped, afterSwitch = true, channel = 'both') {
+      if (channel === 'share') {
+        if (afterSwitch && sharing?.ear) measure(pcm, endMs, clipped, gate());
+        return [];
+      }
       const old = gate();
-      if (afterSwitch) measure(pcm, endMs, clipped, old);
+      if (afterSwitch && channel === 'both') measure(pcm, endMs, clipped, old);
       const columns = ear.push(pcm, endMs, source === 'demo' ? false : clipped);
       const s = ear.status();
       const w = ear.whole();
