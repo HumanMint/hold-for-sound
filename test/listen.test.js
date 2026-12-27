@@ -381,7 +381,7 @@ test('what is heard is said in words that change only with the facts', () => {
   const head = (s, stale = false) => say({ status: s, name, stale })[0];
   const body = (s, stale = false) => say({ status: s, name, stale })[1];
   assert.deepEqual(say({ status: status([], false), name }), ['Learning the background', 'About 20 seconds.']);
-  assert.deepEqual(say({ status: status([]), name }), ['No match', '']);
+  assert.deepEqual(say({ status: status([]), name }), ['Listening', '']);
   assert.deepEqual(say({ status: { clipping: true, ready: false }, name }), ['Input clipping', 'Lower the input level.']);
   assert.deepEqual(say({ status: status([heardAs('bbb222', 'doppler')]), name }), ['Hearing N123AB', 'Matched by pitch.']);
   assert.deepEqual(say({ status: status([heardAs('bbb222', 'doppler'), heardAs('aaa111', 'doppler')]), name }), ['Hearing N123AB and UAL12', 'Matched by pitch.']);
@@ -406,7 +406,7 @@ test('what is heard is said in words that change only with the facts', () => {
   assert.deepEqual(say({ status: status([heardAs(null, 'level')]), name }), ['Unexplained noise', 'No tracked aircraft fits it.']);
   // With flight data stopped, nothing heard is pinned on an aircraft from an old forecast.
   assert.deepEqual(say({ status: status([heardAs('aaa111', 'envelope')]), name, stale: true }), ['Noise', 'No flight data to match it to.']);
-  assert.equal(head(status([]), true), 'No match');
+  assert.equal(head(status([]), true), 'Listening');
   // The same facts give the same words, whatever the numbers beside them.
   assert.deepEqual(say({ status: { ...status([]), rise: 0.4, level: -61 }, name }), say({ status: { ...status([]), rise: 1.9, level: -58 }, name }));
   // The panel keeps one line for a headline and two for what follows (listen.css), on a phone 320 px
@@ -424,10 +424,25 @@ test('what is heard is said in words that change only with the facts', () => {
   assert.equal(new Set(Object.values(PROBLEMS).map(([title]) => title)).size, Object.keys(PROBLEMS).length, 'and no two read the same');
 });
 
+test('only an open prediction or a continuing Hold makes an empty detection a missing match', () => {
+  const pass = { start: START, end: START + 1000 };
+  for (const demo of [false, true]) {
+    const headline = (now, more = {}) => say({ status: status([]), name, demo, windows: [pass], now, ...more })[0];
+    const prefix = demo ? 'Demo · ' : '';
+    assert.equal(headline(pass.start - 1), prefix + 'Listening');
+    assert.equal(headline(pass.start), prefix + 'No match');
+    assert.equal(headline(pass.end), prefix + 'Listening');
+    assert.equal(headline(pass.end, { windows: [], holding: true }), prefix + 'No match');
+    assert.equal(headline(pass.start, { stale: true }), prefix + 'Listening');
+    assert.equal(headline(pass.start, { windows: [{ ...pass, unsure: true }] }), prefix + 'Listening');
+    assert.equal(headline(pass.start, { status: status([heardAs('aaa111', 'envelope')]) }), prefix + 'Hearing UAL12');
+  }
+});
+
 test('the demo identifies its source even when there is no match', () => {
   const demo = (s, stale = false) => say({ status: s, name, stale, demo: true });
   assert.deepEqual(demo(status([], false)), ['Demo · Learning', 'About 20 seconds.']);
-  assert.deepEqual(demo(status([])), ['Demo · No match', '']);
+  assert.deepEqual(demo(status([])), ['Demo · Listening', '']);
   const match = status([heardAs('aaa111', 'envelope')]);
   assert.deepEqual(demo(match), ['Demo · Hearing UAL12', 'Matched by loudness.']);
   assert.deepEqual(demo(match, true), ['Demo · Noise', 'No flight data to match it to.']);
