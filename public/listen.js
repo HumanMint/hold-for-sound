@@ -272,7 +272,8 @@ function show() {
   if (!ui) return;
   const { source, feed } = core;
   const status = core.ear?.status();
-  const [head, body] = problem ? PROBLEMS[problem] : source ? say({ status, name, stale: core.stale(), demo: source === 'demo' }) : ['', ''];
+  const holding = core.forecast.banner.at(-1)?.[1] === null;
+  const [head, body] = problem ? PROBLEMS[problem] : source ? say({ status, name, stale: core.stale(), demo: source === 'demo', windows: feed.windows, now: Date.now(), holding }) : ['', ''];
   put(ui.head, head);
   put(ui.body, body);
   ui.say.hidden = !head;
@@ -740,5 +741,6 @@ document.addEventListener('hfs:select', (e) => {
 document.addEventListener('hfs:status', (e) => {
   quiet = e.detail.notHeard ?? null; // a helicopter not heard puts no hold on the rail ahead
   core.forecast.hold(e.detail.state === 'hold', Date.now());
+  if (core.ear) show(); // A Hold can start or finish between readings.
   tick();
 });
