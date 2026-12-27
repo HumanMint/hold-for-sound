@@ -84,7 +84,9 @@ document.addEventListener('hfs:share', (e) => {
 //               `unsure` the hex of an aircraft lost while still due (null for none). Sent again when
 //               any of it changes. `notHeard` is the hex of a current helicopter downgraded by the
 //               microphone (null for none); the state remains heads up, and the map and timeline
-//               show no hold for it either.
+//               show no hold for it either. While a match alone keeps a Hold, each reading also
+//               carries local-only `match`: its time, whether it is demo sound, and the status
+//               without that match so sharing can exclude sound from before consent.
 //   hfs:select  from anyone. detail: { hex } or { hex: null }. Everyone highlights that aircraft.
 //   hfs:tune    from listen.js. detail: { floor, trim, early, demo }: what the microphone has learned
 //               about this set and environment, with floor: null when that is nothing. `early: true`
@@ -457,7 +459,8 @@ function show(state, word, count, what, then, { bound, hearing } = {}) {
     put(el.querySelector('.count'), count);
   }
   put(bar.querySelector('.count'), count && bound ? `${count} or less` : count);
-  put(bar.querySelector('.note'), note);
+  bar.toggleAttribute('data-runways-unknown', !!blind);
+  put(bar.querySelector('.note'), hearing && blind ? `${hearing}\n${blind}` : note);
   put($('what'), note || what);
   put($('then'), then);
   document.title = `${word} ${count}`.trim() + (note && ` · ${note}`);
@@ -675,6 +678,10 @@ function schedule(now, shown) {
   alarm = setTimeout(render, Math.max(0, at - Date.now()));
 }
 
+function summary(s, timer = s) {
+  return { state: s.state, until: timer.until ?? null, checking: !!timer.checking, early: !!timer.early, unsure: s.unsure?.hex ?? null, notHeard: s.notHeard?.hex ?? null };
+}
+
 function render() {
   if (redo) return; // what there is to show is for the setting before: work() is about to run, and draws
   if (!site) return;
@@ -712,7 +719,8 @@ function render() {
   schedule(now, timer);
   const { until, checking, early } = timer;
   const { state, next, unsure, notHeard: quiet } = shown;
-  const said = { state, until: until ?? null, checking: !!checking, early: !!early, unsure: unsure?.hex ?? null, notHeard: quiet?.hex ?? null };
+  const said = summary(shown, timer);
+  if (shown.match) said.match = { at: matched.at, demo: matched.demo, otherwise: summary(shown.withoutMatch) };
   if (JSON.stringify(said) !== told) {
     told = JSON.stringify(said);
     send('hfs:status', said);
@@ -759,9 +767,9 @@ function render() {
     if (now - approach.start >= 1500) approach.repeat = false; // blink again after a sustained warning
   } else if (state !== 'soon' || unsure || quiet) approach = null;
   else if (headsUp) {
-    const hex = next.first.hex;
-    const repeat = approach?.hex === hex && now - approach.clear < 10_000;
-    approach = { hex, start: now, repeat };
+    const hexes = next.members.map((w) => w.hex);
+    const repeat = approach && now - approach.clear < 10_000 && hexes.every((hex) => approach.hexes.has(hex));
+    approach = { hexes: repeat ? approach.hexes : new Set(hexes), start: now, repeat };
   }
   const name = (members) => {
     if (members.length === 1) return label(members[0]) + doing(members[0]);
@@ -794,7 +802,9 @@ function render() {
   const count = until == null ? '' : mmss(until - now, Math.ceil);
   const check = shown.match ? `Still hearing ${shown.match.flight || shown.match.hex}` : 'Checking flight data';
   // After the fixed check deadline a fresh match still matters. Don't promise a quiet interval.
-  const hearing = state === 'clear' && matches.length ? `${matched.demo ? 'Demo' : 'Mic'} hears ${[...matched.names.values()].join(' + ')}` : '';
+  const names = state === 'clear' && matches.length ? [...matched.names.values()] : [];
+  const heard = !site.runways && names.length > 1 ? `${names[0]} +${names.length - 1}` : names.join(' + ');
+  const hearing = heard ? `${matched.demo ? 'Demo' : 'Mic'} hears ${heard}` : '';
   if (checking) {
     show('hold', 'Hold', early ? count : '', check, `${mayDepart}${passing}.`);
   } else if (hold) {
