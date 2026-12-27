@@ -12,15 +12,17 @@ export const staleAfter = (every = 0) => (every > 10 ? Math.max(STALE_MS, (every
 export const SOON_MS = 60_000; // an aircraft this close turns "clear" into "heads up"
 
 // Overlapping windows run together into one hold. `windows` have start/end in epoch ms and are sorted
-// by start. Returns the holds that have not ended yet, in order, each { start, end, first }, where
+// by start. Returns the holds that have not ended yet, in order, each { start, end, first, members }, where
 // `first` is the aircraft that starts it.
 export function holds(windows, now) {
   const out = [];
   for (const w of windows) {
     if (w.end <= now || w.unsure || w.notHeard) continue; // expired, uncertain or currently not heard: no hold rests on that
     const last = out.at(-1);
-    if (last && w.start <= last.end) last.end = Math.max(last.end, w.end);
-    else out.push({ start: w.start, end: w.end, first: w });
+    if (last && w.start <= last.end) {
+      last.end = Math.max(last.end, w.end);
+      last.members.push(w);
+    } else out.push({ start: w.start, end: w.end, first: w, members: [w] });
   }
   return out;
 }
@@ -72,4 +74,39 @@ export function steady(s, now, was, dataAt = now) {
   need = Math.max(need, early ? lostAt : due);
   if (now - lostAt >= CONFIRM_MS || (dataAt >= need && now >= settle)) return s;
   return { state: 'hold', checking: true, early, lostAt, due, settle, need, until: early && dataAt >= need ? settle : lostAt + CONFIRM_MS, current: was.current, next: s.next };
+}
+
+// Apply only after both steady() checks. Their histories and deadlines stay independent of anything
+// the microphone adds here. No data still wins, and a new hold always starts at once.
+export function caution(s, now, was, matches) {
+  if (!s.state) return s;
+  if (s.state === 'hold') {
+    if (s.checking) return { ...s, group: was.group };
+    // Keep the names of recent participants through a brief dropout, without keeping their times.
+    const group = new Map(s.current.members.map((w) => [w.hex, { w, at: now }]));
+    if (was?.group && s.current.members.some((w) => was.group.has(w.hex))) {
+      for (const [hex, member] of was.group) {
+        if (!group.has(hex) && member.w.start <= member.at && now - member.at <= SETTLE_MS) group.set(hex, member);
+      }
+    }
+    return { ...s, group };
+  }
+  if (was?.state === 'hold') {
+    // Only a fresh match to a participant that was actually due. The same 20 s limit runs from
+    // the end of the prediction, even if a sound keeps matching or changes identity.
+    const lostAt = was.checking ? was.lostAt : now;
+    const match = matches.map((hex) => was.group.get(hex)).find((m) => m && m.w.start <= m.at);
+    if (match && now < lostAt + CONFIRM_MS) {
+      return { state: 'hold', checking: true, lostAt, until: lostAt + CONFIRM_MS, current: was.current, group: was.group, match: match.w, next: s.next };
+    }
+  }
+  // shortcut: allow one poll's worth of drift beyond a minute, only on the way out of Heads up.
+  if (s.next) {
+    const warned = new Set();
+    for (const w of s.next.members) {
+      if (w.start - now < SOON_MS || (was?.warned?.has(w.hex) && w.start - now <= SOON_MS + 5000)) warned.add(w.hex);
+    }
+    if (warned.size) return { ...s, state: 'soon', warned };
+  }
+  return s;
 }
