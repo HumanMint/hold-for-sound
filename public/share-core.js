@@ -9,7 +9,8 @@
 // is not an audio recording, but loud sounds near the microphone, speech among them, do show in
 // it, and the page says so beside its switch. Nothing finer may be added.
 //
-//   const share = createShare({ post, announce, changed, trimmed, clock, storage, locks })
+//   const share = createShare({ post, announce, changed, trimmed, clock, storage, locks, gap })
+//       gap             ms between the posts of a backlog (0: no wait)
 //       locks           Web Locks for one tab to capture unexplained noise
 //       storage         local storage for the last hour of unexplained noise times only
 //       post(text, signal)   sends one batch. A promise of the server's answer: { full: true } when
@@ -162,7 +163,7 @@ const newId = () => [...crypto.getRandomValues(new Uint8Array(8))].map((byte) =>
 
 // `room` is the most characters in one batch and `max` the most kept waiting while the network is
 // down: at a busy airport about 20 minutes of them, 4 MB.
-export function createShare({ post, storage, locks, announce = () => {}, changed = () => {}, trimmed = () => {}, clock = Date.now, id = newId, room = 30_000, max = 4_000_000 }) {
+export function createShare({ post, storage, locks, announce = () => {}, changed = () => {}, trimmed = () => {}, clock = Date.now, id = newId, room = 30_000, max = 4_000_000, gap = 0 }) {
   let session = null; // while sharing: { id, since, n, pending, sending, off }: `since` when it began, `pending` and
   // `sending` a batch not yet through and the sending of it, `off` what cancels that
   let queue = []; // records waiting to be sent, as { text, keep }
@@ -377,6 +378,9 @@ export function createShare({ post, storage, locks, announce = () => {}, changed
         if (answer?.full) return end(true);
         s.pending = null;
         if (answer?.spec === false && s.spec) unspec();
+        // A backlog goes out a post every `gap` ms, so a reconnect never crowds out the flight data
+        // that shares the server's requests a minute with it.
+        if (gap && (queue.length || bulk.length)) await new Promise((done) => setTimeout(done, gap));
       }
     } catch {
       // Not through: said nowhere, and tried again at the next flush.

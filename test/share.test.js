@@ -1258,3 +1258,13 @@ test('short spectrogram records share a post, and no post is larger than the ser
   assert.ok(r.posts.every((text) => Buffer.byteLength(text) <= MAX_POST));
   assert.equal(new Set(r.columns().map((c) => c.at)).size, r.columns().length);
 });
+
+test('a backlog goes out a post at a time, `gap` apart', async () => {
+  const times = [];
+  const r = rig({ gap: 40, room: 2000, post: async () => (times.push(performance.now()), {}) });
+  r.share.start();
+  hear(r, 1, 30, () => expecting);
+  await r.share.flush();
+  assert.ok(times.length >= 3, `${times.length} posts`);
+  for (let i = 1; i < times.length; i++) assert.ok(times[i] - times[i - 1] >= 35, `${times[i] - times[i - 1]} ms`);
+});
