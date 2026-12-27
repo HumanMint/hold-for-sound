@@ -425,8 +425,8 @@ function draw() {
     const mark = { hex: c.hex, x: e.x, y: e.y, loud: true };
     marks.push(mark);
     // Beside the path, not on it; and on the side it had last time if that is still a good one.
-    let order = labelSides(m.heading);
-    order = [...order.slice(0, 3).filter((side) => side === sides.get(c.hex)), ...order];
+    let order = labelSides(m.heading, p.x - centre.x, p.y - centre.y);
+    const was = e.off ? undefined : sides.get(c.hex);
     let from = e;
     if (e.off) {
       // Beyond the edge: the label sits against the edge in its direction, with an arrow in it, so it
@@ -436,7 +436,7 @@ function draw() {
       order = [side];
     }
     // Where there is no room for the time as well, the name alone still says which aircraft this is.
-    labels.push({ hex: c.hex, x: from.x, y: from.y, w: Math.ceil(nameW + whenW + 14), narrow: when ? Math.ceil(nameW + 14) : 0, h: Math.round(theme.em * 1.6), must: c.hex === selected, order, c, p, m, s, e, when, mark });
+    labels.push({ hex: c.hex, x: from.x, y: from.y, w: Math.ceil(nameW + whenW + 14), narrow: when ? Math.ceil(nameW + 14) : 0, h: Math.round(theme.em * 1.6), must: c.hex === selected, order, was, c, p, m, s, e, when, mark });
   }
   labels.sort((a, b) => b.must - a.must || rank(a.s) - rank(b.s) || (a.c.win?.start ?? 0) - (b.c.win?.start ?? 0));
   const inFrame = (el) => {
@@ -453,17 +453,10 @@ function draw() {
     if (!l.e.off) taken.push(around(l.e, 15));
   }
   taken.push(around(centre, 13));
-  // The set's name goes on whichever side of its ring has no aircraft: under it first. The labels then keep clear of it.
-  const named = face(700, 0.87);
+  // The set's name, like an airport's, gives way to the aircraft and their labels.
   const by = 13 + theme.em * 0.75;
   const places = [{ x: centre.x, y: centre.y + by, align: 'center' }, { x: centre.x, y: centre.y - by, align: 'center' }, { x: centre.x + 18, y: centre.y, align: 'left' }, { x: centre.x - 18, y: centre.y, align: 'right' }];
-  const setBoxes = places.map((s) => boxOf(named, 'Set', s));
-  const side = clearSpot(setBoxes, [...taken.slice(0, -1), ...flying], placed.get('Set'), view);
-  if (side >= 0) {
-    placed.set('Set', side);
-    taken.push(setBoxes[side]);
-    text('Set', places[side].x, places[side].y, theme.ink, named, places[side].align);
-  }
+  notes.unshift({ string: 'Set', colour: theme.ink, key: 'Set', font: face(700, 0.87), spots: places });
   const boxes = place(labels, w, h, taken, gap);
   for (const l of labels) {
     const box = boxes.get(l.hex);
@@ -515,16 +508,16 @@ function draw() {
     if (!box.short) ctx.fillText(l.when, box.x + box.w - 7 - (l.e.off && !arrowLeft ? 15 : 0), box.y + box.h / 2 + 0.5);
   }
 
-  // The names of the airports, the words beside paths, then the names of the rings, each only where nothing else is.
+  // The names of the set and airports, the words beside paths, then the names of the rings, each only where nothing else is.
   for (let r = ring; r / mpp < h / 2 - 12; r += ring) notes.push({ string: `${r / 1000} km`, colour: theme['ink-2'], spots: [{ x: centre.x, y: centre.y - r / mpp, align: 'center' }] });
   const busy = [...taken, ...boxes.values(), ...flying];
   for (const note of notes) {
-    const boxesOf = note.spots.map((s) => boxOf(small, note.string, s));
+    const boxesOf = note.spots.map((s) => boxOf(note.font ?? small, note.string, s));
     const i = clearSpot(boxesOf, busy, placed.get(note.key), view);
     if (i < 0) continue;
     if (note.key) placed.set(note.key, i);
     busy.push(boxesOf[i]);
-    text(note.string, note.spots[i].x, note.spots[i].y, note.colour, small, note.spots[i].align);
+    text(note.string, note.spots[i].x, note.spots[i].y, note.colour, note.font ?? small, note.spots[i].align);
   }
 }
 
