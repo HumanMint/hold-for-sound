@@ -1236,3 +1236,25 @@ test('every column is read back at the time it was measured, though columns are 
   for (const c of cols) assert.ok(sent.includes(c.at), `${c.at - START}`);
   assert.ok(cols.every((c) => c.at <= START + 10_000 + AFTER_MS));
 });
+
+test('short spectrogram records share a post, and no post is larger than the server takes', async () => {
+  const r = rig();
+  r.share.start();
+  const step = 125.01134; // 44.1 kHz, so records end early to keep every column at its own time
+  let next = START + 875;
+  for (let s = 1; s <= 300; s++) {
+    r.now = START + s * 1000;
+    const columns = [];
+    while (next <= r.now) {
+      columns.push({ at: next, db: Float32Array.from({ length: BINS }, () => -60) });
+      next += step;
+    }
+    r.heard(second(s, s % 40 === 10 ? expecting : {}, { columns })); // an aircraft every 40 s: one long stretch
+  }
+  await r.share.flush(); // all of it at once, as after a reconnect
+  const specs = r.posts.map((text) => JSON.parse(text).events.filter((e) => e.k === 'spec').length).filter(Boolean);
+  const records = specs.reduce((a, b) => a + b, 0);
+  assert.ok(records > specs.length, `${records} records in ${specs.length} posts`);
+  assert.ok(r.posts.every((text) => Buffer.byteLength(text) <= MAX_POST));
+  assert.equal(new Set(r.columns().map((c) => c.at)).size, r.columns().length);
+});

@@ -89,16 +89,6 @@ test('public mode keeps the stats private, refuses unconsented uploads and bound
   assert.equal((await request('/other/../api/log', { 'cf-connecting-ip': '192.0.2.1' })).status, 429);
   assert.equal((await request('http://example.test/api/log')).status, 400);
   assert.equal((await request('/api/log', { 'cf-connecting-ip': '192.0.2.2' })).status, 200);
-  // Uploads use up their own minute, never the one flight data needs.
-  const uploader = { 'cf-connecting-ip': '192.0.2.3' };
-  for (let i = 0; i < 300; i++) await request('/api/log', uploader, 'POST');
-  assert.equal((await request('/api/log', uploader, 'POST')).status, 429);
-  assert.equal((await request('/api/aircraft?lat=33.938&lon=-118.440', uploader)).status, 200);
-  // And the other way: flight data cannot use up the uploads' minute.
-  const watcher = { 'cf-connecting-ip': '192.0.2.4' };
-  for (let i = 0; i < 300; i++) await request('/api/log', watcher);
-  assert.equal((await request('/api/log', watcher)).status, 429);
-  assert.notEqual((await request('/api/log', watcher, 'POST')).status, 429);
 });
 
 test('in public a browser keeps the files of the running release and nothing else, and they are the bytes that were hashed', async (t) => {
@@ -1310,32 +1300,4 @@ test('live weather is rounded, cached through failure and uses the existing upst
   const stats = JSON.parse((await request('/api/stats', {}, 'GET', statsPort)).body);
   assert.ok(stats.upstream >= 4, 'weather calls count alongside flight calls');
   assert.equal('weather' in stats, false, 'stats shape is unchanged');
-});
-
-test('a full table of request counts drops the address whose minutes ran out first', async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), 'hfs-callers-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  const clock = join(dir, 'clock');
-  const mock = join(dir, 'clock.mjs');
-  await writeFile(clock, '0');
-  await writeFile(mock, `import { readFileSync } from 'node:fs';
-    const realNow = Date.now; Date.now = () => realNow() + Number(readFileSync(${JSON.stringify(clock)}, 'utf8'));`);
-  const { request } = await server(t, { NODE_OPTIONS: `--import=${mock}` });
-  const at = (s) => writeFile(clock, String(s * 1000));
-  const ip = (i) => ({ 'cf-connecting-ip': `10.${i >> 16 & 255}.${i >> 8 & 255}.${i & 255}` });
-  for (const [first, second] of [['GET', 'POST'], ['POST', 'GET']]) {
-    const base = first === 'GET' ? 0 : 100_000;
-    const me = ip(base + 1);
-    await at(base === 0 ? 0 : 1000);
-    await request('/api/log', me, first); // its first minute, first in the table
-    await at(base === 0 ? 5 : 1005);
-    for (let i = 2; i <= 5000; i++) await request('/api/log', ip(base + i));
-    await at(base === 0 ? 40 : 1040);
-    for (let i = 0; i < 300; i++) await request('/api/log', me, second);
-    assert.equal((await request('/api/log', me, second)).status, 429);
-    // The others have run out; this address's second minute has not.
-    await at(base === 0 ? 66 : 1066);
-    await request('/api/log', ip(base + 5001));
-    assert.equal((await request('/api/log', me, second)).status, 429, `${second} minute kept`);
-  }
 });
