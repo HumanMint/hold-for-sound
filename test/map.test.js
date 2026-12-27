@@ -246,6 +246,36 @@ test('labels avoid each other, the edges and reserved boxes', () => {
   assert.ok(!hemmed.some((b) => overlap(b, cornered)));
 });
 
+test('labels stay on the clear side they found, even ahead or at a corner', () => {
+  const label = { hex: 'a', x: 200, y: 150, w: 80, h: 20, order: [2, 3, 1, 0] };
+  for (const was of [0, 4]) {
+    const next = (busy) => place([{ ...label, was }], 400, 300, busy).get('a');
+    const kept = next([]);
+    assert.equal(kept.side, was);
+    assert.notEqual(next([kept]).side, was, 'gives way as soon as it would cover something');
+  }
+});
+
+test('approaching aircraft start with labels outside their paths, leaving the set between them', () => {
+  const rad = Math.PI / 180;
+  // Both start north of the set. The westbound one will pass to its south.
+  assert.equal(labelSides(83 * rad, -130, -10)[0], 2);
+  assert.equal(labelSides(264 * rad, 160, -5)[0], 3);
+  assert.equal(labelSides(0, -10, 120)[0], 1);
+  assert.equal(labelSides(Math.PI, 10, -120)[0], 0);
+});
+
+test('an arrow at the edge slides just far enough along it to clear a passing mark', () => {
+  const arrow = { hex: 'a', x: -18, y: 150, w: 123, h: 24, order: [0] };
+  const placeArrow = (taken) => place([arrow], 356, 270, taken, 20).get('a');
+  const before = placeArrow([]);
+  const mark = { x: 124, y: 148, w: 30, h: 30 };
+  const after = placeArrow([mark]);
+  assert.equal(after.x, before.x);
+  assert.ok(after.y + after.h <= mark.y);
+  assert.ok(before.y - after.y <= 16);
+});
+
 test('aircraft under the zoom buttons keep separate labels that can be tapped', () => {
   const cover = { x: 272, y: 8, w: 46, h: 90 };
   const labels = ['a', 'b', 'c'].map((hex) => ({ hex, x: 295, y: 53, w: 118, h: 24, cover }));
