@@ -514,11 +514,11 @@ test('noise that no aircraft explains is kept for 15 min an hour at most', async
   assert.deepEqual(stretches(r), [
     [0.125, 0.125, 900, 7200],
     [1970, 1970, 2040, 70 * 8 + 1], // the aircraft's, which the allowance does not count
-    [3600.125, 3600.125, 4500, 7200],
+    [3600.25, 3600.25, 4500.125, 7200], // a column exactly an hour after the first still counts with it
   ]);
   // In no hour more than 15 min of it.
   const noise = r.columns().filter((c) => c.at < START + 1970_000 || c.at > START + 2040_000).map((c) => c.at);
-  for (const [i, at] of noise.entries()) assert.ok(noise.filter((t) => t > at - 3600_000 && t <= at).length <= 7200, `${i}`);
+  for (const [i, at] of noise.entries()) assert.ok(noise.filter((t) => t >= at - 3600_000 && t <= at).length <= 7200, `${i}`);
 });
 
 test('a server with no more room for spectrogram stops it, and the rest goes on', async () => {
@@ -908,7 +908,7 @@ test('turning sharing off and on keeps the rolling hour of unexplained noise spe
   r.share.start();
   hear(r, 3601, 3630, fan);
   await r.share.flush();
-  assert.equal(r.columns().length, 7200 + 30 * 8);
+  assert.equal(r.columns().length, 7200 + 30 * 8 - 1); // the column exactly an hour after the first waits
 });
 
 test('repeated input gaps discard incomplete seconds even with no clip', () => {
@@ -1003,7 +1003,7 @@ test('a quiet spell cannot free the hourly allowance early for buffered noise', 
   hear(r, 3571, 3605);
   hear(r, 3606, 3625, () => ({ noise: true }));
   await r.share.flush();
-  assert.deepEqual(stretches(r), [[3600.125, 3600.125, 3625, 200]]);
+  assert.deepEqual(stretches(r), [[3600.25, 3600.25, 3625, 199]]);
 });
 
 test('a second sharing tab cannot free allowance for sound buffered in the first', async () => {
@@ -1042,15 +1042,15 @@ test('a second sharing tab cannot free allowance for sound buffered in the first
   play(true);
   await r.share.flush();
   const columns = r.columns();
-  assert.equal(columns.filter((c) => c.at < START + 3626_000).length, 7200);
-  assert.equal(columns[7200].at, START + 3626_000);
+  assert.equal(columns.filter((c) => c.at <= START + 3626_000).length, 7200);
+  assert.equal(columns[7200].at, START + 3626_125);
   assert.deepEqual(browser.faults, []);
 });
 
 // For noise alone, count every column, including identical timestamps in two tabs.
 function withinAllowance(browser, tabs, initial = []) {
   const times = initial.concat(tabs.flatMap((r) => r.columns().map((c) => c.at))).sort((a, b) => a - b);
-  for (let i = 7200; i < times.length; i++) assert.ok(times[i] - times[i - 7200] >= 3600_000, 'more than 7200 in a rolling hour');
+  for (let i = 7200; i < times.length; i++) assert.ok(times[i] - times[i - 7200] > 3600_000, 'more than 7200 in a rolling hour');
   assert.ok(browser.times.length <= 7200);
   assert.deepEqual(browser.faults, []);
   return times.length;
