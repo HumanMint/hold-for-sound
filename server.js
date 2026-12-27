@@ -537,10 +537,13 @@ async function handle(req, res) {
       }
       if (url.pathname.startsWith('/api/')) {
         const now = Date.now();
-        let hit = callers.get(who);
+        // Session log uploads have their own minute, so a backlog sent after a reconnect cannot
+        // refuse the flight data the banner needs. Their bytes are capped per grant and address.
+        const bucket = req.method === 'POST' && url.pathname === '/api/log' ? `log ${who}` : who;
+        let hit = callers.get(bucket);
         if (!hit || now - hit.at >= 60_000) {
           if (callers.size >= 5000) callers.delete(callers.keys().next().value);
-          callers.set(who, hit = { at: now, count: 0 });
+          callers.set(bucket, hit = { at: now, count: 0 });
         }
         if (++hit.count > 300) {
           seen.count('refused');
