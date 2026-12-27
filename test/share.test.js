@@ -1212,3 +1212,24 @@ test('an oversized allowance retains the latest 7200 times and stays full', asyn
   assert.deepEqual(browser.faults, []);
   assert.equal(a.columns().length, 0);
 });
+
+test('a batch the server refused for now waits as long as it says, whatever asks for a flush', async () => {
+  let refuse = true;
+  const sent = [];
+  const r = rig({ post: async (text) => (sent.push(r.now), refuse ? { retry: 60 } : (r.posts.push(text), {})) });
+  r.share.start();
+  hear(r, 1, 5);
+  await r.share.flush();
+  assert.equal(sent.length, 1);
+  refuse = false;
+  for (const s of [20, 40, 59]) {
+    r.now = START + s * 1000;
+    r.share.mark(true);
+    await r.share.flush();
+  }
+  assert.equal(sent.length, 1, 'nothing sent before the wait is over');
+  r.now = START + 66_000;
+  await r.share.flush();
+  assert.ok(sent.length >= 2);
+  assert.ok(r.events().some((e) => e.k === 'mark'), 'the marks went in the end');
+});
