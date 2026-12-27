@@ -54,7 +54,10 @@ async function listening(t) {
     if (s === 0) await part('.go').onclick();
     const pcm = voice.render(tracks, page.now(), page.now(), 1);
     await page.tick(1);
-    const deliver = () => port.onmessage({ data: { pcm, frame: (page.now() - start) * sampleRate / 1000 } });
+    const deliver = (early = 0) => {
+      const frame = (page.now() - start) * sampleRate / 1000;
+      port.onmessage({ data: { pcm, frame, first: frame - pcm.length - early } });
+    };
     deliver();
     if (head() === 'Hearing TST1') return { page, track, head, reading, readings, deliver, poll: (age) => update(tracks, age) };
   }
@@ -134,4 +137,20 @@ test('a sharing session gets a fresh detector while the listening panel keeps it
   await page.tick(1);
   deliver();
   assert.deepEqual(reports, []);
+});
+
+test('a late block with a first frame before the switch never enters a shared measurement', async (t) => {
+  const { page, deliver } = await listening(t);
+  const reports = [];
+  page.doc.addEventListener('hfs:measurement', ({ detail }) => reports.push(detail));
+  const since = page.now();
+  await page.send('hfs:share', { id: 'active', since });
+  await page.tick(1);
+  deliver(640);
+  for (let i = 0; i < 2; i++) {
+    await page.tick(1);
+    deliver();
+  }
+  assert.ok(reports.length);
+  assert.ok(reports[0].columns[0].at >= since + 1125);
 });

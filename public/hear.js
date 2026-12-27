@@ -26,6 +26,8 @@
 //       `floor`, and the `trim` that was in effect for those tracks (what was last sent in `hfs:tune`).
 //       Aircraft predicted within 15 dB of `floor` are the ones it tries to match the sound to.
 //
+//   ear.second() → the eight columns of the last complete reading. A clip discards any
+//       unfinished second, even if the previous clip warning is still showing.
 //   ear.status() → what is happening now, refreshed once a second of audio:
 //     { at, ready, signal, level, background, rise, noise, expected, heard, tried, curves }
 //       ready       false for the first 20 s, while it learns the background
@@ -466,6 +468,10 @@ export function createEar({ sampleRate, sharing = false }) {
 
   const buf = new Float32Array(size);
   let fill = 0;
+  // Each detector keeps at most one unfinished second. The same reset that
+  // discards a partial analysis also discards its columns, including on every clip.
+  const pending = [];
+  let second = [];
   let last = null; // time of the last sample pushed
   const full = clipDetector(sampleRate);
   let clipStart = -Infinity;
@@ -489,6 +495,7 @@ export function createEar({ sampleRate, sharing = false }) {
   const recent = new Float32Array(SMOOTH); // A-weighted power of each of the last 6 s of columns
   const memory = new Float32Array(MEMORY); // the level, once a second
   function forget(keepBackground = false) {
+    pending.length = 0;
     if (!keepBackground) {
       if (state?.ready) was = state.background;
       ticks = 0;
@@ -604,7 +611,11 @@ export function createEar({ sampleRate, sharing = false }) {
     if (cols.length > LOOK) cols.shift();
 
     recent[frames % SMOOTH] = loud;
-    if (++frames % TICK === 0) tick(at);
+    pending.push(col);
+    if (++frames % TICK === 0) {
+      second = pending.splice(0);
+      tick(at);
+    }
     return col;
   }
 
@@ -1092,6 +1103,7 @@ export function createEar({ sampleRate, sharing = false }) {
     forget: reset,
     status: () => last < lastClip + LAG ? { ...state, clipping: true } : state,
     whole: () => meter.state,
+    second: () => second,
     // There may never have been a quieter moment. Look for tones in the background spectrum
     // itself, before subtraction. shortcut: three peaks can be a generator too.
     masked: () => meter.raised || (state.ready && sightings(quiet).length >= 3),
@@ -1104,7 +1116,9 @@ export function createEar({ sampleRate, sharing = false }) {
 
     push(pcm, endMs, clipped) {
       const start = endMs - (pcm.length / sampleRate) * 1000;
-      if (last != null && Math.abs(start - last) > 1000) reset();
+      // A missing block cannot form part of a shared second. Allow 1 ms for the
+      // timestamp rounding. Keep the local detector’s existing tolerance.
+      if (last != null && (Math.abs(start - last) > 1000 || (sharing && start - last > 1))) reset();
       last = endMs;
       if (clipped == null) {
         for (let i = 0; i < pcm.length; i++) if (full(pcm[i])) clipped = true;

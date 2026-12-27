@@ -18,11 +18,43 @@ function random(seed) {
   return (n) => Math.floor((seed = seed * 16807 % 2147483647) * n / 2147483647);
 }
 
+// Run the audio thread with a missing stretch of input, including any samples
+// already waiting for the rest of a block when sharing begins.
+let opened = 0;
+async function microphone(t, gap, deliver) {
+  let Tap;
+  Object.assign(globalThis, {
+    AudioWorkletProcessor: class { port = { postMessage: deliver }; },
+    registerProcessor: (_, processor) => { Tap = processor; },
+    sampleRate: 16000, currentFrame: 0,
+  });
+  t.after(() => {
+    for (const key of ['AudioWorkletProcessor', 'registerProcessor', 'sampleRate', 'currentFrame']) delete globalThis[key];
+  });
+  await import(`../public/listen-worklet.js?input=${++opened}`);
+  const tap = new Tap({ processorOptions: { every: 1 } });
+  return (pcm, ms) => {
+    const first = ms - 250;
+    if (first < gap.from) {
+      globalThis.currentFrame = first * 16;
+      tap.process([[pcm.subarray(0, (gap.from - first) * 16)]]);
+    }
+    if (first <= gap.from && ms > gap.from) {
+      globalThis.currentFrame = gap.from * 16;
+      tap.process([[]]);
+    }
+    if (ms > gap.to) {
+      globalThis.currentFrame = Math.max(first, gap.to) * 16;
+      tap.process([[pcm.subarray(Math.max(0, gap.to - first) * 16)]]);
+    }
+  };
+}
+
 const hover = jet(1, { t: 'R44', category: 'A7', gs: 0, alt_baro: 1000 });
 
 // The same flight reports, settings and samples in each pair. Change only the input gain
 // before sharing. Capture the actual batches, including the time of every status change.
-async function run(t, { lax, since, gain, seed = 1, offset = 0, seconds, again, restart, vary }) {
+async function run(t, { lax, since, gain, seed = 1, offset = 0, seconds, again, restart, vary, gap }) {
   let start;
   const answer = () => {
     start ??= Date.now();
@@ -41,9 +73,11 @@ async function run(t, { lax, since, gain, seed = 1, offset = 0, seconds, again, 
     page.doc.dispatchEvent(new CustomEvent(name, { detail }));
   };
   const core = createCore({ load: () => null, save() {}, send, report: (d) => send('hfs:heard', d) });
+  let fromFrame = 0;
   const share = createShare({
     post: async (text) => events.push(...JSON.parse(text).events),
     announce(id, at) {
+      fromFrame = id ? (at - start) * 16 : 0;
       send('hfs:share', { id, since: at });
       core.share?.(at, (d) => share.heard(d));
     },
@@ -56,12 +90,21 @@ async function run(t, { lax, since, gain, seed = 1, offset = 0, seconds, again, 
   share.update(feed);
   share.status(page.events.findLast(([name]) => name === 'status')[1]);
   core.begin('mic', 16000);
+  const input = gap && await microphone(t, gap, (b) => {
+    // On an older worklet the only start available was inferred from the block length.
+    const first = b.first ?? b.frame - b.pcm.length;
+    core.hear(b.pcm, start + b.frame / 16, b.clipped, first >= fromFrame);
+  });
+  function consent() {
+    share.start();
+    if (gap) share.mark(true);
+  }
   const voice = createSynth({ background: lax ? 39 : 55, seed });
   for (let ms = 250; ms <= seconds * 1000; ms += 250) {
     const f = core.feed;
     if (ms - 250 < since && since < ms) {
       await page.advance(since - ms + 250);
-      share.start();
+      consent();
       await page.advance(ms - since);
     } else await page.advance(250);
     const pcm = voice.render(lax ? untrimmed(f.tracks, f.trim) : [], f.at, page.now() - 250, 0.25);
@@ -72,8 +115,15 @@ async function run(t, { lax, since, gain, seed = 1, offset = 0, seconds, again, 
       if (vary && !pick(20)) pcm.fill(1, 0, Math.min(16, n));
       if (vary && ms === 10_000) send('hfs:timing', { lag: pick(2) ? -15 : 15 });
     }
-    core.hear(pcm, page.now());
-    if (ms === since) share.start();
+    if (input) {
+      // Vary the old partial block, including its clip flag. After consent both
+      // inputs clip once a second for a stretch, then recover on identical sound.
+      const cut = (gap.from - ms + 250) * 16;
+      if (gain && cut >= 2 && cut <= pcm.length) pcm.fill(1, cut - 2, cut);
+      if (ms > since + 3000 && ms < since + 30_000 && ms % 1000 === 0) pcm.fill(1, 0, 2);
+      input(pcm, ms);
+    } else core.hear(pcm, page.now());
+    if (ms === since) consent();
     if (again && ms === since) core.again();
     if (restart && ms === restart) {
       await share.flush();
@@ -112,6 +162,12 @@ test('relearning keeps the lowest background local and sharing never downgrades 
   assert.equal(normal.events.findLast((e) => e.k === 'status').state, 'hold');
 });
 
+test('consent during a gap cannot share the 40 ms waiting in a partial block', async (t) => {
+  const [normal] = await compare(t, { since: 1120, seconds: 6, gain: 15, gap: { from: 1040, to: 1400 } });
+  const spec = normal.events.find((e) => e.k === 'spec');
+  assert.equal(spec.at - normal.events.find((e) => e.k === 'mark').at, 1400 + 125 - 1120);
+});
+
 // Increase HFS_SOUND_PAIRS for a longer sweep of the replay and quiet hovers.
 test('identical sound after consent gives identical batches through clips, partial blocks and restarts', async (t) => {
   const pick = random(132);
@@ -121,6 +177,10 @@ test('identical sound after consent gives identical batches through clips, parti
       vary: true, lax: i % 2 === 0, seed: 1 + pick(100000), offset: pick(260_000),
       seconds: 120, since, gain: true, restart: i % 3 === 0 ? 75_000 : null,
     };
+    if (i % 4 < 2) {
+      const from = Math.floor(since / 100) * 100 - 1 - pick(98);
+      options.gap = { from, to: since + 150 + pick(1700) };
+    }
     await t.test('seed ' + options.seed, (t) => compare(t, options));
   }
 });
