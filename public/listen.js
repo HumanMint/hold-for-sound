@@ -16,6 +16,7 @@
 
 import { BINS } from './hear.js';
 import { createCore } from './listen-core.js';
+import { MIC_FRESH_MS } from './unheard.js';
 import { easeOut, morph } from './map-geo.js';
 import { pitchKey, levelLines, labelSpace, layout, LOW, curve, UNCHANGED, heardOver, levelY, pitchY, shade, rowBins, ticks, levelAt, runs, held, series, place, untrimmed, createClock, say, PROBLEMS, explain, recap, fittedLines, fitLabel, triedLines } from './listen-view.js';
 
@@ -267,13 +268,26 @@ function build() {
   pace();
 }
 
+// A microphone can stop sending samples without a mute event. Retire its reading
+// when the banner does, even if no further flight update or sound arrives.
+let readingAlarm;
+function reading(now) {
+  clearTimeout(readingAlarm);
+  const status = core.ear?.status();
+  if (core.source !== 'mic' || status.at == null || !status.signal) return status;
+  if (now < status.at || now - status.at > MIC_FRESH_MS) return { signal: false };
+  readingAlarm = setTimeout(show, Math.floor(status.at + MIC_FRESH_MS) + 1 - now);
+  return status;
+}
+
 // Everything in the panel that is words. Only text that changed is touched.
 function show() {
   if (!ui) return;
   const { source, feed } = core;
-  const status = core.ear?.status();
+  const now = Date.now();
+  const status = reading(now);
   const holding = core.forecast.banner.at(-1)?.[1] === null;
-  const [head, body] = problem ? PROBLEMS[problem] : source ? say({ status, name, stale: core.stale(), demo: source === 'demo', windows: feed.windows, now: Date.now(), holding }) : ['', ''];
+  const [head, body] = problem ? PROBLEMS[problem] : source ? say({ status, name, stale: core.stale(), demo: source === 'demo', windows: feed.windows, now, holding }) : ['', ''];
   put(ui.head, head);
   put(ui.body, body);
   ui.say.hidden = !head;
@@ -288,7 +302,7 @@ function show() {
   ui.heardAs.style.visibility = feed.learned == null ? '' : 'hidden';
   // The microphone still measures levels when there are no fresh tracks to try.
   const lines = source ? levelLines(problem ? null : status) : [];
-  if (source && !problem && !core.stale()) lines.push(...triedLines(status, name));
+  if (status?.signal && !problem && !core.stale()) lines.push(...triedLines(status, name));
   ui.tried.hidden = !source;
   while (ui.readings.children.length > lines.length) ui.readings.lastChild.remove();
   while (ui.readings.children.length < lines.length) ui.readings.append(document.createElement('li'));
@@ -710,6 +724,7 @@ addEventListener('resize', () => fit()); // zooming changes the pixels without c
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) return;
   audio?.resume().catch(() => {});
+  if (core.source === 'mic') show();
   wake();
 });
 // Browsers hold audio back until the page has been touched; any touch will do.
