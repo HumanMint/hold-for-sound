@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createCore } from '../public/listen-core.js';
+import { createShare } from '../public/share-core.js';
 import { open, saved, sky, jet } from './fixtures/page.mjs';
 
 // What the page says over time, from app.js itself on a page with nothing real in it (fixtures/page.mjs).
@@ -336,6 +337,31 @@ test('repeated corrections neither fill the log nor restart the lamps, even for 
   for (const lamp of lamps) assert.equal(lamp.mock.callCount(), 4);
 });
 
+test('a returning approach with a new aircraft gets a log entry and lamp pulse for the group', async (t) => {
+  const page = await open(t, { saved: saved(), answer: () => sky(pair(14, 15)) });
+  const lamps = ['status', 'bar'].map((id) => t.mock.method(page.$(id).querySelector('.lamp'), 'animate'));
+  t.mock.method(globalThis, 'matchMedia', () => ({ matches: false }));
+  const entries = () => page.$('log').children.filter((li) => li.dataset.kind === 'soon');
+  const predict = (windows, seconds) => {
+    windows.length = seconds.length;
+    windows.forEach((w, i) => Object.assign(w, { start: page.now() + seconds[i] * 1000, end: page.now() + 100_000 }));
+  };
+  predict(latest(page, 'update').windows, [57]);
+  await page.send('hfs:audibility', null);
+  assert.equal(entries().length, 1);
+  const polls = [[77], [57, 59], [77], [57, 59]];
+  page.doc.addEventListener('hfs:update', ({ detail }) => predict(detail.windows, polls.shift()));
+  await page.tick(5);
+  checkState(page, 'clear', 'Clear');
+  await page.tick(5);
+  checkState(page, 'soon', 'Heads up');
+  assert.equal(entries().length, 2);
+  assert.match(entries()[0].firstChild.textContent, /TST1 \+ TST2/);
+  for (const lamp of lamps) assert.equal(lamp.mock.callCount(), 3);
+  await page.tick(10);
+  assert.equal(entries().length, 2, 'the same group coming back is a repeat');
+});
+
 test('overlapping passes keep one name as their order and end change, even when one drops out briefly', async (t) => {
   let planes = pair(4, 3);
   const page = await open(t, { saved: saved(), answer: () => sky(planes) });
@@ -352,6 +378,99 @@ test('overlapping passes keep one name as their order and end change, even when 
 
 const match = (page, hex, how = 'envelope', demo = false) => page.send('hfs:heard', {
   demo, stale: false, status: { at: page.now(), ready: true, signal: true, noise: false, heard: [{ hex, how }] },
+});
+
+function sharing(page) {
+  const events = [];
+  const share = createShare({ post: async (text) => events.push(...JSON.parse(text).events) });
+  for (const name of ['update', 'status']) {
+    share[name](latest(page, name));
+    page.doc.addEventListener('hfs:' + name, (e) => share[name](e.detail));
+  }
+  return { share, events };
+}
+
+for (const demo of [false, true]) {
+  test(`shared status excludes ${demo ? 'demo' : 'pre-consent'} matches, including when sharing restarts during a check`, async (t) => {
+    let km = 0;
+    const page = await open(t, { saved: saved(), answer: () => sky([jet(km)]) });
+    const { share, events } = sharing(page);
+    share.start();
+    const since = page.now();
+    await page.tick(10);
+    km = -7;
+    await page.advance(19_999);
+    checkState(page, 'clear', 'Clear');
+    await share.flush();
+    events.length = 0;
+    await match(page, 'aaa111', 'envelope', demo);
+    checkState(page, 'hold', 'Hold');
+    await share.flush();
+    assert.deepEqual(events, [], 'the match still draws on sound before consent');
+    await page.advance(1);
+    await match(page, 'aaa111', 'envelope', demo);
+    await share.flush();
+    assert.deepEqual(events.filter((e) => e.k === 'status'), demo ? [] : [{ k: 'status', at: since + 30_000, state: 'hold', until: since + 35_000, checking: true }]);
+    share.stop();
+    events.length = 0;
+    await page.advance(500);
+    share.start();
+    checkState(page, 'hold', 'Hold');
+    await page.advance(1501);
+    checkState(page, 'clear', 'Clear');
+    await share.flush();
+    assert.deepEqual(events.filter((e) => e.k === 'status'), [{ k: 'status', at: since + 30_500, state: 'clear', until: null }]);
+  });
+}
+
+test('a private match cannot mark its own end when the mic place changes', async (t) => {
+  let km = -4.8;
+  const page = await open(t, { saved: saved(), answer: () => sky([jet(km)]) });
+  const { share, events } = sharing(page);
+  km = -7;
+  await page.tick(8);
+  share.start();
+  await match(page, 'aaa111');
+  checkState(page, 'hold', 'Hold');
+  await page.change('env', 'indoors');
+  checkState(page, 'clear', 'Clear');
+  await share.flush();
+  assert.deepEqual(events.filter((e) => e.k === 'status').map((e) => e.state), ['clear']);
+});
+
+test('sharing follows a changing forecast underneath a private match', async (t) => {
+  let rows = [jet(-4.8)];
+  const page = await open(t, { saved: saved(), answer: () => sky(rows) });
+  const { share, events } = sharing(page);
+  rows = [jet(-7)];
+  await page.advance(9500);
+  const since = page.now();
+  share.start();
+  await match(page, 'aaa111');
+  rows = pair(-7, 8);
+  await page.advance(500);
+  checkState(page, 'hold', 'Hold');
+  const next = latest(page, 'update').windows[0];
+  await page.advance(1501);
+  checkState(page, 'soon', 'Heads up');
+  await share.flush();
+  assert.deepEqual(events.filter((e) => e.k === 'status'), [
+    { k: 'status', at: since, state: 'clear', until: null },
+    { k: 'status', at: since + 500, state: 'soon', until: Math.round(next.start) },
+  ]);
+});
+
+test('two matches leave room for the complete runway warning in the slim bar', async (t) => {
+  const { runways, ...site } = saved().site;
+  const rows = [jet(14, { flight: 'WJA1234' }), jet(15, { hex: 'bbb222', flight: 'WWA2234' })];
+  const page = await open(t, { saved: { ...saved(), site }, answer: (url) => url.includes('geocode') ? Response.json(site) : sky(rows) });
+  const heard = rows.map(({ hex }) => ({ hex, how: 'doppler' }));
+  await page.send('hfs:heard', { status: { at: page.now(), ready: true, signal: true, heard } });
+  checkState(page, 'clear', 'Clear');
+  assert.ok(page.$('bar').attributes.has('data-runways-unknown'));
+  assert.equal(page.said().note, 'Mic hears WJA1234 +1\nTakeoffs not predicted');
+  assert.equal(page.said().what, 'Mic hears WJA1234 +1 · Takeoffs not predicted');
+  assert.equal(page.said().title, 'Clear · ' + page.said().what);
 });
 
 for (const demo of [false, true]) {
@@ -394,7 +513,7 @@ test('a named match preserves the takeoff warning on every Clear and disappears 
   const page = await open(t, { saved: { ...saved(), site }, answer: (url) => url.includes('geocode') ? Response.json(site) : sky([jet(14)]) });
   await match(page, 'aaa111');
   const note = 'Mic hears TST1 · Takeoffs not predicted';
-  assert.deepEqual([page.said().what, page.said().note, page.said().title], [note, note, `Clear · ${note}`]);
+  assert.deepEqual([page.said().what, page.said().note, page.said().title], [note, 'Mic hears TST1\nTakeoffs not predicted', `Clear · ${note}`]);
   await page.send('hfs:audibility', { at: page.now(), hexes: [], reset: true });
   assert.equal(page.said().what, 'Takeoffs not predicted');
   assert.equal(page.said().note, 'Takeoffs not predicted');

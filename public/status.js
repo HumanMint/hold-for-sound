@@ -119,10 +119,12 @@ export function caution(s, now, was, matches) {
       if (now < expiry) drift = true;
     }
   }
+  // Sharing needs the same forecast, including drift, when a match rests on private sound.
+  const forecast = { ...s, state: drift ? 'soon' : s.state, recent, warned };
   // A match can arrive late, or return after a gap, even after the flight check said Clear.
   for (const hex of matches) {
     const member = recent.get(hex);
-    if (member) return { state: 'hold', checking: true, until: member.until, group: member.group, match: member.w, next: s.next, recent, warned };
+    if (member) return { state: 'hold', checking: true, until: member.until, group: member.group, match: member.w, withoutMatch: forecast, next: s.next, recent, warned };
   }
-  return { ...s, state: drift ? 'soon' : s.state, recent, warned };
+  return forecast;
 }
