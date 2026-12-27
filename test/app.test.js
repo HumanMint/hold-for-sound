@@ -282,8 +282,8 @@ test('a corrected arrival cannot keep Heads up through stale flight data', async
   checkState(page, 'clear', 'Clear');
 });
 
-test('only a displayed Heads up gets a warning in the log, including a second transition within five minutes', async (t) => {
-  const page = await once(t, [jet(10)]);
+test('only a displayed Heads up gets a warning in the log, including a return after ten seconds of Clear', async (t) => {
+  const page = await once(t, [jet(10)], { every: 60 });
   const log = () => page.$('log').children.filter((li) => li.dataset.kind === 'soon' || /Heads up/.test(li.firstChild.textContent));
   const at = Math.floor(latest(page, 'status').until - 60_000) + 1;
   await page.advance(at - page.now() - 1);
@@ -296,13 +296,44 @@ test('only a displayed Heads up gets a warning in the log, including a second tr
   await page.tick(1);
   assert.equal(log().length, 1);
   const w = latest(page, 'update').windows[0];
-  w.start += 12_000;
+  w.start += 15_000;
   await page.tick(1);
   checkState(page, 'clear', 'Clear');
-  w.start -= 12_000;
+  await page.tick(9);
+  w.start -= 15_000;
   await page.tick(1);
   checkState(page, 'soon', 'Heads up');
   assert.equal(log().length, 2);
+});
+
+test('repeated corrections neither fill the log nor restart the lamps, even for a 39 ms Heads up', async (t) => {
+  const page = await open(t, { saved: saved(), answer: () => sky([jet(10)]) });
+  const lamps = ['status', 'bar'].map((id) => t.mock.method(page.$(id).querySelector('.lamp'), 'animate'));
+  t.mock.method(globalThis, 'matchMedia', () => ({ matches: false }));
+  const entries = () => page.$('log').children.filter((li) => li.dataset.kind === 'soon');
+  latest(page, 'update').windows[0].start = page.now() + 58_960;
+  await page.send('hfs:audibility', null);
+  checkState(page, 'soon', 'Heads up');
+  page.doc.addEventListener('hfs:update', ({ detail }) => { detail.windows[0].start = page.now() + 64_960; });
+  await page.tick(10);
+  checkState(page, 'clear', 'Clear');
+  for (let i = 0; i < 178; i++) {
+    await page.advance(4961);
+    checkState(page, 'soon', 'Heads up');
+    await page.advance(39);
+    checkState(page, 'clear', 'Clear');
+  }
+  assert.equal(entries().length, 1);
+  for (const lamp of lamps) assert.equal(lamp.mock.callCount(), 2);
+  const w = latest(page, 'update').windows[0];
+  Object.assign(w, { hex: 'bbb222', flight: 'TST2', start: page.now() + 59_000 });
+  await page.send('hfs:audibility', null);
+  assert.equal(entries().length, 2);
+  assert.match(entries()[0].firstChild.textContent, /TST2/);
+  w.start = page.now();
+  await page.send('hfs:audibility', null);
+  checkState(page, 'hold', 'Hold');
+  for (const lamp of lamps) assert.equal(lamp.mock.callCount(), 4);
 });
 
 test('overlapping passes keep one name as their order and end change, even when one drops out briefly', async (t) => {
@@ -321,6 +352,53 @@ test('overlapping passes keep one name as their order and end change, even when 
 
 const match = (page, hex, how = 'envelope', demo = false) => page.send('hfs:heard', {
   demo, stale: false, status: { at: page.now(), ready: true, signal: true, noise: false, heard: [{ hex, how }] },
+});
+
+for (const demo of [false, true]) {
+  test(`a fresh ${demo ? 'demo' : 'mic'} match qualifies Clear after the fixed cap, through its last fresh millisecond`, async (t) => {
+    let km = -4.8;
+    const page = await open(t, { saved: saved(), answer: () => sky([jet(km)]) });
+    const cap = Math.ceil(latest(page, 'status').until) + 20_000;
+    km = -7;
+    await page.advance(cap - page.now() - 1);
+    await match(page, 'aaa111', 'envelope', demo);
+    checkState(page, 'hold', 'Hold');
+    await page.advance(1);
+    const note = demo ? 'Demo hears TST1' : 'Mic hears TST1';
+    function qualified() {
+      checkState(page, 'clear', 'Clear');
+      const { what, note: bar, title } = page.said();
+      assert.deepEqual([what, bar, title], [note, note, `Clear · ${note}`]);
+    }
+    qualified();
+    assert.ok(page.$('log').firstChild.firstChild.textContent.includes(note));
+    for (let i = 0; i < 10; i++) {
+      await page.tick(1);
+      await match(page, 'aaa111', 'envelope', demo);
+      qualified();
+    }
+    await page.tick(2);
+    qualified();
+    await page.advance(1);
+    assert.equal(page.said().note, '');
+    assert.doesNotMatch(page.said().title, /hears/);
+    await match(page, 'aaa111', 'doppler', demo);
+    qualified();
+    await match(page, null, 'level', demo);
+    assert.equal(page.said().note, '');
+  });
+}
+
+test('a named match preserves the takeoff warning on every Clear and disappears on reset', async (t) => {
+  const { runways, ...site } = saved().site;
+  const page = await open(t, { saved: { ...saved(), site }, answer: (url) => url.includes('geocode') ? Response.json(site) : sky([jet(14)]) });
+  await match(page, 'aaa111');
+  const note = 'Mic hears TST1 · Takeoffs not predicted';
+  assert.deepEqual([page.said().what, page.said().note, page.said().title], [note, note, `Clear · ${note}`]);
+  await page.send('hfs:audibility', { at: page.now(), hexes: [], reset: true });
+  assert.equal(page.said().what, 'Takeoffs not predicted');
+  assert.equal(page.said().note, 'Takeoffs not predicted');
+  assert.ok(page.said().count);
 });
 
 test('an active helicopter cannot shorten the flight check countdown from the other quiet rules', async (t) => {
