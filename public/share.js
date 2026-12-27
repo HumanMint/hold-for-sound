@@ -58,7 +58,8 @@ async function post(text, off) {
 // The page's events are followed from the start, so that a session knows the set and the banner it
 // begins with. Until the switch is on nothing is kept of them but the last of each.
 const storage = { getItem: (k) => localStorage.getItem(k), setItem: (k, v) => localStorage.setItem(k, v) };
-const core = createShare({ post, storage, id: () => grant.id, announce: (id, since) => {
+const locks = { request: (...args) => navigator.locks?.request(...args) };
+const core = createShare({ post, storage, locks, id: () => grant.id, announce: (id, since) => {
   send('hfs:share', { id, since, token: id ? grant?.token : null });
   if (!id) { revoke(grant); grant = null; }
 }, changed: () => { starting = false; waiting = ''; change++; stored(false); show(); }, trimmed: () => show() });

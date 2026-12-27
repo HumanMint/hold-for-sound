@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createShare } from '../public/share-core.js';
+import { sharingBrowser } from './fixtures/sharing.mjs';
 import { createCore } from '../public/listen-core.js';
 import { createSynth } from '../public/synth.js';
 import { untrimmed } from '../public/listen-view.js';
@@ -77,6 +78,7 @@ async function run(t, { lax, since, gain, seed = 1, offset = 0, seconds, again, 
   const core = createCore({ load: () => null, save() {}, send, report: (d) => send('hfs:heard', d) });
   let fromFrame = 0;
   const share = createShare({
+    ...sharingBrowser().tab(),
     post: async (text) => events.push(...JSON.parse(text).events),
     announce(id, at) {
       fromFrame = id ? (at - start) * perMs : 0;
@@ -130,6 +132,7 @@ async function run(t, { lax, since, gain, seed = 1, offset = 0, seconds, again, 
     if (restart && ms === restart) {
       await share.flush();
       share.stop();
+      await Promise.resolve();
       share.start();
     }
     await page.settle();
