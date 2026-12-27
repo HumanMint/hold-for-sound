@@ -510,9 +510,15 @@ function keepPlace(focused) {
 
 // One row per aircraft. A row is kept from one second to the next and only moved or changed when it
 // has to be, so the one under the pointer or holding keyboard focus doesn't jump.
-function list(el, items, now) {
+function list(el, items, now, reading) {
   const old = new Map([...el.children].map((li) => [li.dataset.hex, li]));
-  items.forEach((w, i) => {
+  // Keep the order under the reader. New rows follow those already on screen. Otherwise only
+  // start times already past are tied. Sort a copy so the forecast keeps its own order.
+  const rank = new Map([...old.keys()].map((hex, i) => [hex, i]));
+  const ordered = [...items].sort((a, b) => reading || (a.start <= now && b.start <= now)
+    ? (rank.get(a.hex) ?? rank.size) - (rank.get(b.hex) ?? rank.size)
+    : 0);
+  ordered.forEach((w, i) => {
     let li = old.get(w.hex);
     old.delete(w.hex);
     if (!li) {
@@ -523,7 +529,7 @@ function list(el, items, now) {
     // moveBefore keeps keyboard focus on a row that changes place; browsers without it drop the focus.
     if (at !== li && li.isConnected && el.moveBefore) el.moveBefore(li, at);
     else if (at !== li) el.insertBefore(li, at);
-    const ac = feed.get(w.hex) ?? known.get(w.hex)?.ac ?? {};
+    const ac = w.inactive && !w.path ? {} : feed.get(w.hex) ?? known.get(w.hex)?.ac ?? {};
     listed.set(li, { w, ac });
     fill(li, w, ac, now);
   });
@@ -569,6 +575,13 @@ function fill(li, w, ac, now) {
   if (li.dataset.hex === selected) facts(li.querySelector('.facts'), details(w, ac, now));
   set('flight', w.flight || w.hex);
   set('type', w.desc || w.t || '');
+  li.querySelector('.level').hidden = !!w.inactive;
+  if (w.inactive) {
+    set('when', '—');
+    for (const name of ['lasts', 'doing', 'loud']) set(name, '');
+    set('sure', now == null ? '—' : w.path ? 'Not expected to be heard' : 'No current prediction');
+    return;
+  }
   if (now == null) {
     for (const name of ['when', 'lasts', 'sure']) set(name, '—');
     set('doing', CLASS_NAME[w.category] ?? '');
@@ -673,7 +686,12 @@ function render() {
   if (feedError) put($('feed'), failure);
   if (!state) {
     const restore = keepPlace(document.activeElement.closest('.traffic li'));
-    for (const [li, { w, ac }] of listed) fill(li, w, ac, null);
+    for (const [li, { w, ac }] of listed) {
+      if (w.inactive && w.hex !== selected) {
+        li.remove();
+        listed.delete(li);
+      } else fill(li, w, ac, null);
+    }
     const waiting = !lastData && !feedError;
     // The request can work while the feed itself has fallen behind: that is not this device's fault.
     const why = feedError ? failure : 'The feed is running behind.';
@@ -778,14 +796,20 @@ function render() {
   // A row that changes place or list can lose keyboard focus: put it back on the same aircraft.
   const focused = document.activeElement.closest('.traffic li');
   const restore = keepPlace(focused);
-  // Start times that are already past are tied for the list only. Keep the previous order for them.
-  const rank = new Map([...$('upcoming').children].map((li, i) => [li.dataset.hex, i]));
-  live.sort((a, b) => a.start <= now && b.start <= now
-    ? (rank.get(a.hex) ?? rank.size) - (rank.get(b.hex) ?? rank.size)
-    : a.start - b.start);
+  // An open row can outlive its prediction. Keep only its identity and a fresh track, never
+  // the old window. It belongs to the display alone, not the warning, log or empty sky count.
+  const picked = (w) => w.hex === selected;
+  const reading = selected && [...listed.values()].find(({ w }) => picked(w));
+  let rows = live;
+  if (reading && !live.some(picked) && !taxiing.some(picked)) {
+    const { hex, flight, t, desc, category } = reading.w;
+    const track = update.tracks.find((w) => picked(w) && !w.lost);
+    rows = [...live, { hex, t, desc, category, ...track, flight: track?.flight || flight, inactive: true }];
+  }
+  put(traffic.querySelector('h2'), rows.length > live.length ? 'Aircraft' : "Aircraft you'll hear");
   listed.clear();
-  list($('upcoming'), live, now);
-  list($('ground'), taxiing, now);
+  list($('upcoming'), rows, now, reading);
+  list($('ground'), taxiing, now, reading);
   if (focused && !document.activeElement.closest('.traffic li')) document.querySelector(`.traffic li[data-hex="${focused.dataset.hex}"] button`)?.focus({ preventScroll: true });
   put($('none'), fast || taxi || !site.runways ? 'None predicted.' : `None in the next ${HORIZON_S / 60} minutes.`);
   $('none').hidden = live.length > 0;

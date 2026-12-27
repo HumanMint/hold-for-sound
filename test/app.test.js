@@ -60,8 +60,76 @@ test('aircraft already audible keep their order, but the next ones follow their 
   assert.deepEqual(order(), ['bbb222', 'aaa111']);
 });
 
+test('an open row outlives its audible window, using only the latest report until dismissed', async (t) => {
+  let planes = pair(8, 10);
+  const page = await open(t, { saved: saved(), answer: () => sky(planes) });
+  const list = page.$('upcoming');
+  const row = list.children[0];
+  const value = (name) => row.querySelector('.' + name).textContent;
+  const facts = () => Object.fromEntries(row.querySelector('.facts').children.map((d) => [d.firstChild.textContent, d.lastChild.textContent]));
+  const select = (hex) => page.send('hfs:select', { hex });
+  await select(row.dataset.hex);
+  assert.match(facts().Audible, / to /);
+  planes[0] = jet(8, { track: 180, alt_baro: 7500 });
+  await page.tick(5);
+  assert.equal(list.children[0], row);
+  assert.equal(row.firstElementChild.getAttribute('aria-expanded'), 'true');
+  assert.equal(value('sure'), 'Not expected to be heard');
+  assert.deepEqual(['when', 'lasts', 'loud'].map(value), ['—', '', '']);
+  assert.equal(row.querySelector('.level').hidden, true);
+  assert.equal(facts().Altitude, '7,500 ft');
+  assert.equal(facts().Audible, '—');
+  assert.equal(facts()['Est. peak'], '—');
+  assert.equal(facts()['At peak'], undefined);
+  assert.deepEqual(latest(page, 'update').windows.map((w) => w.hex), ['bbb222']);
+  planes = [];
+  await page.tick(5);
+  assert.equal(list.children[0], row);
+  assert.equal(value('flight'), 'TST1');
+  assert.equal(value('sure'), 'No current prediction');
+  assert.equal(facts().Altitude, undefined);
+  assert.equal(facts()['From set'], undefined);
+  planes = pair(8, 10);
+  await page.tick(5);
+  assert.equal(list.children[0], row);
+  assert.match(facts().Audible, / to /);
+  assert.equal(row.querySelector('.level').hidden, false);
+  planes[0] = jet(8, { track: 180, alt_baro: 7500 });
+  await page.tick(5);
+  await select(null);
+  assert.deepEqual(list.children.map((li) => li.dataset.hex), ['bbb222']);
+});
+
+test('an ended pass stays open through a feed outage, with no quiet claim, and can still be closed', async (t) => {
+  const page = await once(t, [jet(-4)]);
+  const list = page.$('upcoming');
+  const row = list.children[0];
+  await page.send('hfs:select', { hex: row.dataset.hex });
+  await page.advance(Math.ceil(latest(page, 'status').until) - page.now());
+  assert.equal(list.children[0], row);
+  assert.equal(page.$('none').hidden, false);
+  assert.equal(page.said().state, 'hold', 'still checking the end');
+  await page.tick(21);
+  assert.equal(page.said().word, 'No data');
+  assert.equal(row.querySelector('.sure').textContent, '—');
+  await page.send('hfs:select', { hex: null });
+  assert.equal(list.children.length, 0);
+});
+
+test('while reading one aircraft the others keep their order and new ones join at the end', async (t) => {
+  let planes = pair(8, 10);
+  const page = await open(t, { saved: saved(), answer: () => sky(planes) });
+  const order = () => page.$('upcoming').children.map((li) => li.dataset.hex);
+  await page.send('hfs:select', { hex: 'aaa111' });
+  planes = [...pair(12, 8), jet(2, { hex: 'ccc333' })];
+  await page.tick(5);
+  assert.deepEqual(order(), ['aaa111', 'bbb222', 'ccc333']);
+  await page.send('hfs:select', { hex: null });
+  assert.deepEqual(order(), ['ccc333', 'bbb222', 'aaa111']);
+});
+
 for (const openRow of [true, false]) {
-  test(`the ${openRow ? 'open' : 'focused'} aircraft stays in view when it becomes first`, async (t) => {
+  test(`the ${openRow ? 'open' : 'focused'} aircraft stays in view when its prediction becomes first`, async (t) => {
     let planes = pair(8, 10);
     const page = await open(t, { saved: saved(), answer: () => sky(planes) });
     const box = page.$('.traffic');
@@ -74,7 +142,7 @@ for (const openRow of [true, false]) {
     row.getBoundingClientRect = () => ({ top: 40 + list.children.indexOf(row) * 95 - box.scrollTop, bottom: 135 });
     planes = pair(10, 8);
     await page.tick(5);
-    assert.equal(list.children[0], row);
+    assert.equal(list.children[openRow ? 1 : 0], row);
     assert.equal(row.getBoundingClientRect().top, 40);
   });
 }

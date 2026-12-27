@@ -23,9 +23,10 @@ export function where(w) {
 }
 
 // [label, value] pairs for a window `w` (an audible one, a taxiing one with no start, or an `unsure`
-// one) and `ac`, the feed's row for it ({} when there is none). `now` is epoch ms, or null on stale data.
+// one), or an open row with no window (`inactive`). Its track may still locate it but the track's
+// peak can be in the past. `ac` is the feed row or {}. `now` is epoch ms, or null on stale data.
 export function details(w, ac, now) {
-  const taxi = w.start == null;
+  const taxi = w.start == null && !w.inactive;
   const last = (k) => (w.lost || w.unsure ? `Last ${k.toLowerCase()}` : k); // the feed's values are from before contact was lost
   const rate = ac.baro_rate ?? ac.geom_rate;
   const kind = engine({ t: ac.t ?? w.t, category: ac.category ?? w.category });
@@ -35,9 +36,9 @@ export function details(w, ac, now) {
     ['Runway', w.phase && !w.unsure && (taxi ? `Likely ${w.runway} at ${w.airport}` : `${cap(w.phase)} ${w.runway} at ${w.airport}`)],
     ['From set', !taxi && w.path?.length > 0 && where(w)],
     ['Contact lost', (w.lost || w.unsure) && `${mmss(now - w.seenAt)} ago`],
-    ['Audible', w.unsure ? null : taxi ? `About ${mmss((w.endS - w.startS) * 1000)} if it takes off` : `${clock(w.start)} to ${clock(w.end)}, ${mmss(w.end - w.start)}`],
-    ['Est. peak', !w.unsure && `${Math.round(w.peakDb)} dBA at the mic`],
-    ['At peak', !w.unsure && w.peakDistM != null && [`${(w.peakDistM / 1000).toFixed(1)} km away`, up > 0 && `${num(up)} ft up`].filter(Boolean).join(', ')],
+    ['Audible', w.inactive ? '—' : w.unsure ? null : taxi ? `About ${mmss((w.endS - w.startS) * 1000)} if it takes off` : `${clock(w.start)} to ${clock(w.end)}, ${mmss(w.end - w.start)}`],
+    ['Est. peak', w.inactive ? '—' : !w.unsure && `${Math.round(w.peakDb)} dBA at the mic`],
+    ['At peak', !w.inactive && !w.unsure && w.peakDistM != null && [`${(w.peakDistM / 1000).toFixed(1)} km away`, up > 0 && `${num(up)} ft up`].filter(Boolean).join(', ')],
     [last('Altitude'), ac.alt_baro === 'ground' ? 'On the ground' : typeof ac.alt_baro === 'number' && `${num(ac.alt_baro)} ft`],
     [last('Ground speed'), typeof ac.gs === 'number' && `${num(ac.gs)} kt`],
     [last('Vertical rate'), typeof rate === 'number' && ac.alt_baro !== 'ground' && (Math.abs(rate) < 100 ? 'Level' : `${rate > 0 ? 'Climbing' : 'Descending'} ${num(Math.abs(rate))} ft/min`)],
