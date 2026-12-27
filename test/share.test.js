@@ -1216,7 +1216,7 @@ test('an oversized allowance retains the latest 7200 times and stays full', asyn
 test('a batch the server refused for now waits as long as it says, whatever asks for a flush', async () => {
   let refuse = true;
   const sent = [];
-  const r = rig({ post: async (text) => (sent.push(r.now), refuse ? { retry: 60 } : (r.posts.push(text), {})) });
+  const r = rig({ mono: () => r.now, post: async (text) => (sent.push(r.now), refuse ? { retry: 60 } : (r.posts.push(text), {})) });
   r.share.start();
   hear(r, 1, 5);
   await r.share.flush();
@@ -1232,4 +1232,47 @@ test('a batch the server refused for now waits as long as it says, whatever asks
   await r.share.flush();
   assert.ok(sent.length >= 2);
   assert.ok(r.events().some((e) => e.k === 'mark'), 'the marks went in the end');
+});
+
+test('after a refusal a flush sends three posts at most, the last spectrogram, until the backlog is gone', async () => {
+  let refuse = true;
+  const sent = [];
+  const r = rig({ mono: () => r.now, room: 2000, post: async (text) => (sent.push({ at: r.now, spec: text.includes('"k":"spec"') }), refuse ? { retry: 60 } : (r.posts.push(text), {})) });
+  r.share.start();
+  hear(r, 1, 40, () => expecting);
+  await r.share.flush();
+  refuse = false;
+  const flushes = [];
+  for (let s = 70; s <= 400; s += 20) {
+    r.now = START + s * 1000;
+    const before = sent.length;
+    await r.share.flush();
+    flushes.push(sent.slice(before));
+  }
+  assert.ok(flushes.every((f) => f.length <= 3), flushes.map((f) => f.length).join(','));
+  assert.ok(flushes.filter((f) => f.length === 3).every((f) => f[2].spec), 'spectrogram has its turn');
+  assert.ok(r.columns().length > 0);
+  hear(r, 401, 410);
+  r.now = START + 420_000;
+  const before = sent.length;
+  await r.share.flush();
+  assert.ok(sent.length - before >= 1, 'back to ordinary flushes once the backlog is gone');
+});
+
+test('the wait after a refusal is timed on a clock the device cannot set', async () => {
+  let refuse = true, mono = 0;
+  const sent = [];
+  const r = rig({ mono: () => mono, post: async () => (sent.push(mono), refuse ? { retry: 60 } : {}) });
+  r.share.start();
+  hear(r, 1, 5);
+  await r.share.flush();
+  refuse = false;
+  r.now += 3_600_000; // the wall clock jumps an hour
+  mono = 30_000;
+  r.share.mark(true);
+  await r.share.flush();
+  assert.equal(sent.length, 1);
+  mono = 60_001;
+  await r.share.flush();
+  assert.ok(sent.length > 1);
 });
