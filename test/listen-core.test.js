@@ -754,6 +754,26 @@ test('a clip cannot erase a helicopter heard earlier in the same window', () => 
   assert.equal(r.warning(r.windows).state, 'hold');
 });
 
+test('a background that kept a hold still counts across a missing window and two overlapping updates', () => {
+  const r = rig();
+  const window = (start, end) => [{ hex: 'rotor1', category: 'A7', start: START + start * 1000, end: START + end * 1000 }];
+  const room = createSynth({ background: 40, fan: { db: 55, from: START + 25_000, to: START + 75_000 } });
+  r.poll();
+  r.core.begin('mic', RATE);
+  r.listen(30, room);
+  r.core.again();
+  r.listen(35, room);
+  r.windows = window(65, 80);
+  r.listen(5, room);
+  r.windows = []; // the warning level moved
+  r.listen(5, room);
+  r.windows = window(75, 110);
+  r.poll();
+  r.windows = window(82, 180); // overlaps the update above, but not the one before the gap
+  r.listen(70, room);
+  assert.equal(r.warning(r.windows).state, 'hold');
+});
+
 test('a helicopter window can grow while a clip leaves the microphone with no samples', () => {
   const r = rig();
   const rotor = { hex: 'rotor1', category: 'A7', start: START, end: START + 56_000 };
