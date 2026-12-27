@@ -359,31 +359,23 @@ export function createShare({ post, storage, locks, announce = () => {}, changed
 
   // The next batch: records from the front of the line, as many as there is room for (always one).
   // With none of those left, one chunk of spectrogram.
-  function pack(s, turn = false) {
-    const batch = queue.length && !(turn && bulk.length) ? [] : [bulk.shift()];
+  function pack(s) {
+    const batch = queue.length ? [] : [bulk.shift()];
     for (let size = 0; queue.length && (!batch.length || size + queue[0].text.length <= room); size += batch.at(-1).length) batch.push(queue.shift().text);
     waiting -= batch.reduce((sum, text) => sum + text.length, 0);
     return `{"id":"${s.id}","n":${s.n++},"sent":${clock()},"events":[${batch.join(',')}]}`;
   }
 
-  // After the server refused a batch for now, each flush sends at most RECOVER posts, the last of them
-  // spectrogram if any waits, until nothing is left: a backlog all at once would take the requests a
-  // minute the flight data shares with it.
-  const RECOVER = 3;
   async function send(s) {
     try {
-      for (let n = 1; session === s; n++) {
-        const last = s.recovering && n >= RECOVER;
-        if (!(s.pending ??= queue.length || bulk.length ? pack(s, last) : null)) break;
+      while (session === s && (s.pending ??= queue.length || bulk.length ? pack(s) : null)) {
         const answer = await post(s.pending, s.off.signal);
         if (session !== s) return; // switched off while it was on its way
         if (answer?.full) return end(true);
         // Refused for now: nothing more is sent, by any flush, until the server's wait is over.
-        if (answer?.retry > 0) return void Object.assign(s, { retryAt: mono() + answer.retry * 1000, recovering: true });
+        if (answer?.retry > 0) return void (s.retryAt = mono() + answer.retry * 1000);
         s.pending = null;
-        if (!queue.length && !bulk.length) s.recovering = false;
         if (answer?.spec === false && s.spec) unspec();
-        if (last) break;
       }
     } catch {
       // Not through: said nowhere, and tried again at the next flush.
