@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { holds, status, steady, staleAfter, STALE_MS, SETTLE_MS, CONFIRM_MS } from '../public/status.js';
+import { holds, status, steady, caution, staleAfter, STALE_MS, SETTLE_MS, CONFIRM_MS } from '../public/status.js';
 
 const NOW = 1_000_000;
 // A window that starts `from` seconds from now and ends `to` seconds from now.
@@ -30,6 +30,28 @@ test('an aircraft within a minute is a heads up, and further out it is clear', (
     ['soon', 'clear'],
   );
   assert.equal(status([win('a', 61, 91)], NOW, NOW).until, NOW + 61_000);
+});
+
+test('a small correction can swap the first aircraft without passing the warning to an unrelated one', () => {
+  const show = (windows, was) => caution(status(windows, NOW, NOW), NOW, was, []);
+  const first = show([win('a', 59, 90), win('b', 61, 95)]);
+  const swapped = show([win('b', 62, 95), win('a', 63, 90)], first);
+  assert.equal(swapped.state, 'soon');
+  assert.equal(swapped.until, NOW + 62_000);
+  assert.equal(show([win('b', 62, 95)], swapped).state, 'clear');
+});
+
+test('only a pass that started can extend the check, and a new hold or stale data always takes over', () => {
+  const hold = caution(status([win('a', -3, 1), win('b', 0.5, 2)], NOW, NOW), NOW, null, []);
+  const clear = status([], NOW + 200, NOW + 200);
+  assert.equal(caution(clear, NOW + 200, hold, ['b']).state, 'clear');
+  const checking = caution(clear, NOW + 200, hold, ['a']);
+  assert.equal(checking.state, 'hold');
+  assert.equal(caution(status([], NOW, 0), NOW, checking, ['a']).state, '');
+  const back = caution(status([win('c', 2, 30)], NOW + 3000, NOW), NOW + 3000, checking, ['a']);
+  assert.deepEqual([...back.group.keys()], ['c']);
+  assert.equal(back.until, NOW + 30_000);
+  assert.equal(back.checking, undefined);
 });
 
 test('nothing predicted is clear with no countdown', () => {

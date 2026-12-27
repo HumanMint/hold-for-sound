@@ -143,6 +143,106 @@ test('Heads up starts the first millisecond the next flight is less than a minut
   checkState(page, 'soon', 'Heads up');
 });
 
+test('a 59 → 62 → 60 second correction keeps Heads up only for the same approaching aircraft', async (t) => {
+  const page = await once(t, [jet(10)]);
+  const w = latest(page, 'update').windows[0];
+  const predict = async (seconds, hex = 'aaa111') => {
+    Object.assign(w, { hex, start: page.now() + seconds * 1000 });
+    await page.send('hfs:audibility', null);
+  };
+  for (const seconds of [59, 62, 60]) {
+    await predict(seconds);
+    checkState(page, 'soon', 'Heads up');
+    assert.equal(latest(page, 'status').until, w.start);
+  }
+  await predict(66);
+  checkState(page, 'clear', 'Clear');
+  await predict(59);
+  await predict(62, 'bbb222');
+  checkState(page, 'clear', 'Clear');
+  await predict(0);
+  checkState(page, 'hold', 'Hold');
+});
+
+test('only a displayed Heads up gets a warning in the log, including a second transition within five minutes', async (t) => {
+  const page = await once(t, [jet(10)]);
+  const log = () => page.$('log').children.filter((li) => li.dataset.kind === 'soon' || /Heads up/.test(li.firstChild.textContent));
+  const at = Math.floor(latest(page, 'status').until - 60_000) + 1;
+  await page.advance(at - page.now() - 1);
+  assert.equal(log().length, 0);
+  await page.advance(1);
+  assert.equal(log().length, 1);
+  assert.equal(log()[0].dataset.kind, 'soon');
+  assert.match(log()[0].firstChild.textContent, /^Heads up: TST1/);
+  assert.equal(log()[0].lastChild.textContent, new Date(at).toLocaleTimeString('en-GB'));
+  await page.tick(1);
+  assert.equal(log().length, 1);
+  const w = latest(page, 'update').windows[0];
+  w.start += 12_000;
+  await page.tick(1);
+  checkState(page, 'clear', 'Clear');
+  w.start -= 12_000;
+  await page.tick(1);
+  checkState(page, 'soon', 'Heads up');
+  assert.equal(log().length, 2);
+});
+
+test('overlapping passes keep one name as their order and end change, even when one drops out briefly', async (t) => {
+  let planes = pair(4, 3);
+  const page = await open(t, { saved: saved(), answer: () => sky(planes) });
+  const group = /^2 aircraft · TST1 \+ TST2/;
+  checkState(page, 'soon', 'Heads up');
+  assert.match(page.said().then, group);
+  for (planes of [pair(0, 1), pair(0.5, 0), pair(-1, -7), pair(-2, -1)]) {
+    await page.tick(5);
+    checkState(page, 'hold', 'Hold');
+    assert.match(page.said().then, group);
+    assert.equal(latest(page, 'status').until, Math.max(...latest(page, 'update').windows.map((w) => w.end)));
+  }
+});
+
+const match = (page, hex, how = 'envelope', demo = false) => page.send('hfs:heard', {
+  demo, stale: false, status: { at: page.now(), ready: true, signal: true, noise: false, heard: [{ hex, how }] },
+});
+
+for (const demo of [true, false]) {
+  test(`a fading ${demo ? 'demo' : 'microphone'} match from the shorter pass keeps the check after flight confirmation`, async (t) => {
+    let planes = pair(-4.8, -5);
+    const page = await open(t, { saved: saved(), answer: () => sky(planes) });
+    const end = Math.ceil(latest(page, 'status').until);
+    planes = pair(-7, -7);
+    await page.advance(end - page.now());
+    assert.equal(page.said().what, 'Checking flight data');
+    for (let i = 0; i < 8; i++) {
+      await match(page, 'bbb222', demo ? 'envelope' : 'doppler', demo);
+      await page.tick(1);
+      checkState(page, 'hold', 'Hold');
+      assert.equal(latest(page, 'status').checking, true);
+    }
+    assert.equal(page.said().what, 'Still hearing TST2');
+    await match(page, null, 'level');
+    checkState(page, 'clear', 'Clear');
+  });
+}
+
+for (const kind of ['unrelated', 'steady', 'stalled', 'continuous']) {
+  test(`a finished hold has a bounded check with ${kind} sound`, async (t) => {
+    let km = -4.8;
+    const page = await open(t, { saved: saved(), answer: () => sky([jet(km)]) });
+    const end = Math.ceil(latest(page, 'status').until);
+    assert.ok(end > page.now() && end - page.now() < 5000);
+    km = -7;
+    await page.advance(end - page.now());
+    for (let i = 0; i < 20; i++) {
+      if (kind === 'steady') await match(page, null, 'level');
+      else if (kind !== 'stalled' || !i) await match(page, kind === 'unrelated' ? 'bbb222' : 'aaa111');
+      await page.tick(1);
+      if (kind === 'continuous' && i < 19) checkState(page, 'hold', 'Hold');
+      else if (i >= 5) checkState(page, 'clear', 'Clear');
+    }
+  });
+}
+
 test('Hold and Now start together at the predicted arrival, even in a hidden tab', async (t) => {
   const page = await once(t, [jet(3)]);
   const when = () => page.$('upcoming').children[0].querySelector('.when').textContent;
@@ -169,7 +269,7 @@ for (const fresh of [false, true]) {
     checkState(page, '', 'No data');
     await page.advance(fresh ? 1999 : 674);
     if (!fresh) {
-      assert.equal(page.said().what, 'checking it is quiet');
+      assert.equal(page.said().what, 'Checking flight data');
       await page.advance(4999);
       checkState(page, 'hold', 'Hold');
       await page.advance(1);
@@ -186,7 +286,7 @@ test('the hold goes into checking at its end and stays until confirmation runs o
   assert.equal(page.said().what, 'until it is quiet');
   await page.advance(1);
   checkState(page, 'hold', 'Hold');
-  assert.equal(page.said().what, 'checking it is quiet');
+  assert.equal(page.said().what, 'Checking flight data');
   assert.equal(page.$('upcoming').children.length, 0);
   await page.advance(19_999);
   checkState(page, 'hold', 'Hold');
@@ -353,7 +453,7 @@ for (const km of [3, -4]) {
       check(s);
       await page.advance(1);
     }
-    assert.equal(page.said().what, km > 0 ? 'until it is quiet' : 'checking it is quiet');
+    assert.equal(page.said().what, km > 0 ? 'until it is quiet' : 'Checking flight data');
   });
 }
 
@@ -392,7 +492,7 @@ test('a hold that has ended is kept up until flight data newer than its end, not
   for (let s = 0; s < 240 && !clearAt; s++) {
     await page.tick(1);
     const said = page.said();
-    if (last.state === 'hold' && said.what === 'checking it is quiet' && !due) due = page.now();
+    if (last.state === 'hold' && said.what === 'Checking flight data' && !due) due = page.now();
     if (due && said.state !== 'hold') clearAt = page.now();
     last = said;
   }
@@ -428,7 +528,7 @@ test('a changed mic place, level or learned level is worked out at once, with th
   // The microphone learns that nothing under 65 dBA is noticed here, then less.
   await page.send('hfs:tune', { floor: 65, trim: {} });
   await page.tick(9);
-  assert.equal(page.said().what, 'checking it is quiet');
+  assert.equal(page.said().what, 'Checking flight data');
   await page.send('hfs:tune', { floor: 20, trim: {} });
   assert.equal(page.said().what, 'until it is quiet');
 
@@ -584,6 +684,18 @@ test('a hidden tab that is listening or sharing is never paused', async (t) => {
 
 const RUNWAY = { airport: 'KTST', elevM: 0, ends: [{ id: '09', lat: 34.01, lon: -118.02 }, { id: '27', lat: 34.01, lon: -117.98 }] };
 
+test('a taxi advisory under Clear has no amber warning in the log', async (t) => {
+  let planes = [];
+  const page = await open(t, { saved: saved({ runways: [RUNWAY] }), answer: () => sky(planes) });
+  planes = [jet(0, { lat: 34.011, lon: -118.02, alt_baro: 'ground', gs: 8, track: undefined, true_heading: 180 })];
+  await page.tick(5);
+  checkState(page, 'clear', 'Clear');
+  const [entry] = page.$('log').children;
+  assert.equal(entry.dataset.kind, 'advisory');
+  assert.match(entry.firstChild.textContent, /taxiing/);
+  assert.doesNotMatch(entry.firstChild.textContent, /Heads up/);
+});
+
 test('while the runways are not known every Clear says so, and they are asked for each minute and taken up in place', async (t) => {
   let runways;
   const parked = jet(0, { hex: 'bbb222', lat: 34.011, lon: -118.02, alt_baro: 'ground', gs: 8, track: undefined, true_heading: 180 });
@@ -718,7 +830,7 @@ test('a widened hold belongs to its mic place: gone on a soundstage, there again
   await page.tick(5);
   const announced = end();
   await page.change('env', 'stage');
-  assert.deepEqual([page.said().what, end()], ['checking it is quiet', undefined]);
+  assert.deepEqual([page.said().what, end()], ['Checking flight data', undefined]);
   await page.send('hfs:timing', { offsets: {}, lag: 0 });
   await page.change('env', 'outdoors');
   await page.change('floor', '20');
