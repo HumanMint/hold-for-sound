@@ -98,6 +98,7 @@ export const NOISE_HOUR_MS = 15 * 60_000;
 const HOUR_MS = 3600_000;
 const NOISE_KEY = 'hfs:noise-hour';
 const NOISE_LIMIT = (NOISE_HOUR_MS / 1000) * COLUMNS_S;
+const BULK = 60_000; // characters of spectrogram records in one post at most, short of MAX_POST in log.js
 const RING = (BEFORE_MS / 1000) * COLUMNS_S; // columns remembered, in case they turn out to be wanted
 const CHUNK = 10 * COLUMNS_S; // columns to a `spec` record: 24 KB, 32 KB as base64
 const GAP_MS = 1500 / COLUMNS_S; // a column later than this after the one before it does not follow it
@@ -165,7 +166,7 @@ export function createShare({ post, storage, locks, announce = () => {}, changed
   let session = null; // while sharing: { id, since, n, pending, sending, off }: `since` when it began, `pending` and
   // `sending` a batch not yet through and the sending of it, `off` what cancels that
   let queue = []; // records waiting to be sent, as { text, keep }
-  let bulk = []; // and the chunks of spectrogram, as text: each is a post of its own, after the rest
+  let bulk = []; // and the chunks of spectrogram, as text: sent after the rest, as many to a post as fit in BULK
   let waiting = 0; // characters in both
   let feed = null; // the last `hfs:update`
   let banner = null; // the last status without a match: a new session cannot use an earlier reading
@@ -359,7 +360,10 @@ export function createShare({ post, storage, locks, announce = () => {}, changed
   // The next batch: records from the front of the line, as many as there is room for (always one).
   // With none of those left, one chunk of spectrogram.
   function pack(s) {
+    // Spectrogram goes after the rest, as many records to a post as fit well inside the server's
+    // MAX_POST (log.js), so that the short records a 44.1 kHz input makes cost no extra requests.
     const batch = queue.length ? [] : [bulk.shift()];
+    for (let size = batch[0]?.length ?? 0; !queue.length && bulk.length && size + bulk[0].length < BULK; size += batch.at(-1).length) batch.push(bulk.shift());
     for (let size = 0; queue.length && (!batch.length || size + queue[0].text.length <= room); size += batch.at(-1).length) batch.push(queue.shift().text);
     waiting -= batch.reduce((sum, text) => sum + text.length, 0);
     return `{"id":"${s.id}","n":${s.n++},"sent":${clock()},"events":[${batch.join(',')}]}`;
