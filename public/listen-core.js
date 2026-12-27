@@ -337,8 +337,9 @@ export function createCore({ load, save, send, clock = Date.now, changed = () =>
 
     // The browser's word on whether the microphone is muted. It outlives a change of engine.
     mute(on) {
-      clearQuiet();
       ear.mute((muted = on));
+      clearQuiet(); // Its reset can redraw the panel before this call returns.
+      changed();
     },
   };
 }
