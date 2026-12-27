@@ -544,7 +544,7 @@ async function handle(req, res) {
         }
         if (++hit.count > 300) {
           seen.count('refused');
-          res.setHeader('retry-after', '60');
+          res.setHeader('retry-after', String(Math.max(1, Math.ceil((hit.at + 60_000 - now) / 1000)))); // what is left of its minute
           return json(429, { error: 'Too many requests. Try again in a minute.' });
         }
       }
