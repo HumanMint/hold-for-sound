@@ -1311,3 +1311,31 @@ test('live weather is rounded, cached through failure and uses the existing upst
   assert.ok(stats.upstream >= 4, 'weather calls count alongside flight calls');
   assert.equal('weather' in stats, false, 'stats shape is unchanged');
 });
+
+test('a full table of request counts drops the address whose minutes ran out first', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'hfs-callers-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const clock = join(dir, 'clock');
+  const mock = join(dir, 'clock.mjs');
+  await writeFile(clock, '0');
+  await writeFile(mock, `import { readFileSync } from 'node:fs';
+    const realNow = Date.now; Date.now = () => realNow() + Number(readFileSync(${JSON.stringify(clock)}, 'utf8'));`);
+  const { request } = await server(t, { NODE_OPTIONS: `--import=${mock}` });
+  const at = (s) => writeFile(clock, String(s * 1000));
+  const ip = (i) => ({ 'cf-connecting-ip': `10.${i >> 16 & 255}.${i >> 8 & 255}.${i & 255}` });
+  for (const [first, second] of [['GET', 'POST'], ['POST', 'GET']]) {
+    const base = first === 'GET' ? 0 : 100_000;
+    const me = ip(base + 1);
+    await at(base === 0 ? 0 : 1000);
+    await request('/api/log', me, first); // its first minute, first in the table
+    await at(base === 0 ? 5 : 1005);
+    for (let i = 2; i <= 5000; i++) await request('/api/log', ip(base + i));
+    await at(base === 0 ? 40 : 1040);
+    for (let i = 0; i < 300; i++) await request('/api/log', me, second);
+    assert.equal((await request('/api/log', me, second)).status, 429);
+    // The others have run out; this address's second minute has not.
+    await at(base === 0 ? 66 : 1066);
+    await request('/api/log', ip(base + 5001));
+    assert.equal((await request('/api/log', me, second)).status, 429, `${second} minute kept`);
+  }
+});
