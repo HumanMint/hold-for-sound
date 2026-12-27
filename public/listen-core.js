@@ -77,7 +77,7 @@ export function createCore({ load, save, send, clock = Date.now, changed = () =>
   // each clip starts again, has a reading too.
   const [lasting, plain, guarded] = [new Map(), new Map(), new Map()];
   let read = { at: null, hexes: [] }; // that detector's last reading that counts, and the windows quiet() found quiet at it
-  function tell(sample) {
+  function tell(sample, reset = false) {
     const windows = feed?.windows ?? [];
     const now = clock();
     const both = unheard(lasting, windows, now, sample).filter((hex) => read.hexes.includes(hex));
@@ -86,7 +86,7 @@ export function createCore({ load, save, send, clock = Date.now, changed = () =>
     const checked = sample && ear.masked() ? { ...sample, status: { ...sample.status, noise: true } } : sample;
     const safe = unheard(guarded, windows, now, checked);
     const hexes = both.filter((hex) => safe.includes(hex));
-    send('hfs:audibility', { at: read.at ?? now, hexes, both, plain: read.hexes });
+    send('hfs:audibility', { at: read.at ?? now, hexes, both, plain: read.hexes, reset });
   }
   function listened(at, sample) {
     read = { at, hexes: quiet(plain, feed?.windows ?? [], clock(), sample) };
@@ -97,7 +97,7 @@ export function createCore({ load, save, send, clock = Date.now, changed = () =>
     plain.clear();
     guarded.clear();
     read = { at: null, hexes: [] };
-    tell();
+    tell(undefined, true);
   }
   const heard = []; // { at, rise } once a second: how far the sound was above the background
   const tones = new Map(); // hex -> { hz: [...], fundamental, confidence }: aircraft matched by pitch
@@ -286,7 +286,7 @@ export function createCore({ load, save, send, clock = Date.now, changed = () =>
       }
       if (clipping !== !!s.clipping) {
         clipping = !!s.clipping;
-        if (clipping) tell(null);
+        if (clipping) tell(null, true);
         changed();
       }
       // A fresh quarter-second window after each clip, even if the warning is still showing.

@@ -104,10 +104,10 @@ document.addEventListener('hfs:share', (e) => {
 //               said, for the rest (null for nothing yet). work() below widens each audible window by
 //               it (widen.js), to at most LATE_S: earlier starts when the sound came early, later ends
 //               when it came late, never the other way, and never a `lost` one. Not saved.
-//   hfs:audibility from listen.js. detail: { at, hexes, both, plain }: current helicopters not heard after 20 s
+//   hfs:audibility from listen.js. detail: { at, hexes, both, plain, reset }: current helicopters not heard after 20 s
 //               of continuous ready, real microphone listening (`plain`: quiet() alone, `both`: quiet() and
 //               unheard() before the background check, `hexes`: after it). Any rise restores the hold for that
-//               window. Empty on stop, mute, background reset or set/environment change. Expires in
+//               window. `reset` invalidates any named match on stop, mute, relearning, clipping or a move. Expires in
 //               2 s; no estimates, stale data or demo can downgrade a hold. Never saved or uploaded.
 //   hfs:share   from share.js. detail: { id, token }: the consented session being shared, or null. poll() below names it
 //               in its request, so the server keeps the feed it serves beside that session's log.
@@ -140,6 +140,7 @@ function endDemo() {
 // listen.js then sends what it knows about the new one.
 function untune() {
   matched = audibility = null;
+  if (trusted) trusted.recent = trusted.warned = null;
   crewLevel = null;
   endDemo();
   if (manual != null) form.floor.value = manual;
@@ -262,7 +263,8 @@ document.addEventListener('hfs:heard', ({ detail: { status: s, stale } }) => {
   matched = !stale && s?.ready && s.signal && !s.clipping
     ? { at: s.at, hexes: s.heard.filter((h) => h.how === 'doppler' || h.how === 'envelope').map((h) => h.hex) }
     : null;
-  if (trusted?.match) render(); // end the extra check as soon as the panel loses the match
+  // A match can come back between polls. Act on it immediately, just as when it stops.
+  if (trusted?.match || (trusted?.state !== 'hold' && matched?.hexes.some((hex) => trusted?.recent?.has(hex)))) render();
 });
 // By whichever clock says longer: one stops while the device sleeps, the other can be set back.
 const since = ({ at, ran }) => Math.max(Date.now() - at, performance.now() - ran);
@@ -633,6 +635,7 @@ function schedule(now, shown) {
     consider(Math.ceil(w.end));
   }
   if (shown.match) consider(Math.floor(matched.at + MIC_FRESH_MS) + 1);
+  for (const expiry of shown.warned?.values() ?? []) consider(expiry);
   if (shown.settle) consider(Math.ceil(shown.settle));
   // Count whole seconds back from the target, so another redraw cannot round to zero before it.
   if (shown.until > now) {
@@ -669,9 +672,17 @@ function render() {
   const matches = matched && now >= matched.at && now - matched.at <= MIC_FRESH_MS ? matched.hexes : [];
   const shown = caution(baseline, now, trusted, matches);
   if (shown.state) trusted = { ...shown, by };
-  else matched = null;
-  schedule(now, shown);
-  const { state, until, next, checking, early, unsure, notHeard: quiet } = shown;
+  else {
+    matched = null;
+    if (trusted) trusted.warned = null; // an outage cancels drift, but cannot confirm a hold
+  }
+  // The background check can keep an aircraft active while the two earlier rules are already
+  // waiting for flight data. Keep that countdown if it runs longer, without changing any prediction.
+  const prior = by[1].state === 'hold' ? by[1] : by[2];
+  const timer = prior.state === 'hold' && prior.until > shown.until ? prior : shown;
+  schedule(now, timer);
+  const { until, checking, early } = timer;
+  const { state, next, unsure, notHeard: quiet } = shown;
   const said = { state, until: until ?? null, checking: !!checking, early: !!early, unsure: unsure?.hex ?? null, notHeard: quiet?.hex ?? null };
   if (JSON.stringify(said) !== told) {
     told = JSON.stringify(said);
@@ -741,9 +752,9 @@ function render() {
   const checked = every > 10 ? ` Checked every ${mmss(every * 1000)}.` : '';
 
   const count = until == null ? '' : mmss(until - now, Math.ceil);
+  const check = shown.match ? `Still hearing ${shown.match.flight || shown.match.hex}` : 'Checking flight data';
   if (checking) {
-    const what = shown.match ? `Still hearing ${shown.match.flight || shown.match.hex}` : 'Checking flight data';
-    show('hold', 'Hold', early ? count : '', what, `${mayDepart}${passing}.`);
+    show('hold', 'Hold', early ? count : '', check, `${mayDepart}${passing}.`);
   } else if (hold) {
     const after = next ? `Then ${mmss(next.start - until)} of quiet.` : 'Nothing predicted after it.';
     show('hold', 'Hold', count, 'until it is quiet', `${mayDepart}${passing}. ${after}`);
@@ -788,7 +799,7 @@ function render() {
   // The banner already waits before calling a hold that stopped early clear (see steady), so the log follows it.
   if (hold && !holding) {
     holding = true;
-    log('hold', `Hold: ${passing}. Clear in about ${mmss(until - now)}.`);
+    log('hold', checking ? `Hold: ${check}.` : `Hold: ${passing}. Clear in about ${mmss(until - now)}.`);
   } else if (!hold && holding) {
     holding = false;
     if (state === 'clear') log('clear', `Clear. ${next ? `Next aircraft in ${mmss(next.start - now)}.` : 'Nothing else predicted.'}${site.runways ? '' : ' Takeoffs not predicted.'}`);
@@ -857,6 +868,7 @@ document.addEventListener('hfs:tune', (e) => {
 // Quiet evidence applies at once; its expiry restores predictions even if audio stops arriving.
 document.addEventListener('hfs:audibility', (e) => {
   audibility = e.detail;
+  if (audibility?.reset) matched = null;
   render();
 });
 // How late the feed has been running here. Taken up at the next poll, which works the windows out again.
