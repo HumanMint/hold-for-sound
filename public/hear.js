@@ -429,7 +429,9 @@ function createMeter() {
   };
 }
 
-export function createEar({ sampleRate }) {
+// The sharing detector needs the same spectra, matches and passes. It never decides a
+// helicopter is quiet or measures feed timing, so skip the second FFT and flyby fits there.
+export function createEar({ sampleRate, sharing = false }) {
   const size = Math.round(sampleRate * WINDOW_S);
   const hop = Math.round(sampleRate * HOP_S);
   const n = 2 ** Math.ceil(Math.log2(size));
@@ -1081,7 +1083,7 @@ export function createEar({ sampleRate }) {
       }
     }
     // Curves are fitted only while there is something to fit them to: a candidate, or noise.
-    const fitted = cols.length >= 80 && (cands.length || event) ? curves(cands) : [];
+    const fitted = !sharing && cols.length >= 80 && (cands.length || event) ? curves(cands) : [];
     state = { at, ready, signal: true, level: round(dB(now)), background: round(dB(usual)), rise: round(rise) ?? 0, noise: !!event, expected, heard, tried, curves: fitted };
   }
 
@@ -1109,7 +1111,7 @@ export function createEar({ sampleRate }) {
       }
       const before = lastClip;
       if (clipped) lastClip = endMs;
-      filled = windows(pcm, endMs, whole, filled, (at) => meter.push(measure(whole), at, off));
+      if (!sharing) filled = windows(pcm, endMs, whole, filled, (at) => meter.push(measure(whole), at, off));
       if (clipped) {
         // Start a fresh window so no tone or swell bridges the missing sound.
         // shortcut: after a full level window without three clean seconds, the gain may have changed.
