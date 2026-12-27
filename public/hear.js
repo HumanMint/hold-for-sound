@@ -73,6 +73,8 @@
 //   ear.whole() → { at, ready, signal, rise, noise }   The same as in status(), by the level alone and with
 //       the clipped sound left in, from a detector that clipping never starts again. `noise` includes the
 //       reading a noise ends on. It says whether there is something to hear, or quiet, and nothing else.
+//   ear.masked() → true if the background itself could be a helicopter. Only a reason to withhold
+//       "not heard", never evidence that an aircraft was heard or anything to learn from.
 //   ear.curve(hex, hz, fromMs, toMs, stepMs) → Float32Array   Where a tone emitted at `hz` by that
 //       aircraft is heard over a stretch of past and future time, to draw on the spectrogram and ahead
 //       of it. NaN where the aircraft has no track.
@@ -392,16 +394,20 @@ function fundamental(tones) {
 function createMeter() {
   const recent = new Float32Array(SMOOTH);
   const memory = new Float32Array(MEMORY);
-  let frames, ticks, up, down, sunk, noise, state;
+  // A hover can outlast the whole five minutes, even before its first report. Keep the lowest
+  // learned background for this input and mic place, through interruptions and relearning too.
+  let lowest = Infinity;
+  let frames, ticks, up, down, sunk, noise, raised, state;
   function forget(at = null, signal = true) {
     frames = ticks = up = down = sunk = 0;
-    noise = false;
+    noise = raised = false;
     state = { at, ready: false, signal, rise: 0, noise };
   }
   forget();
   return {
     forget: () => forget(),
     get state() { return state; },
+    get raised() { return raised; },
     push(power, at, off) {
       recent[frames % SMOOTH] = power;
       if (++frames % TICK) return;
@@ -410,6 +416,8 @@ function createMeter() {
       memory[ticks % MEMORY] = now;
       const usual = quantile(memory, Math.min(ticks + 1, MEMORY), 0.2);
       const ready = ++ticks >= WARMUP;
+      if (ready) lowest = Math.min(lowest, usual);
+      raised = ready && dB(now) - dB(lowest) >= DETECT;
       const rise = ready ? dB(now + 1e-15) - dB(usual + 1e-15) : NaN;
       sunk = rise <= -DROP ? sunk + 1 : 0;
       if (sunk >= 3) return forget(at);
@@ -1082,6 +1090,9 @@ export function createEar({ sampleRate }) {
     forget: reset,
     status: () => last < lastClip + LAG ? { ...state, clipping: true } : state,
     whole: () => meter.state,
+    // There may never have been a quieter moment. Look for tones in the background spectrum
+    // itself, before subtraction. shortcut: three peaks can be a generator too.
+    masked: () => meter.raised || (state.ready && sightings(quiet).length >= 3),
     observations: () => done.splice(0),
 
     mute(on) {
