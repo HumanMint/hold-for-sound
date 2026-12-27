@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ENVIRONMENTS, predict } from '../public/predict.js';
-import { metresPerPixel, zoomFor, tiles, toScreen, sample, heard, edge, hit, place, labelSides, ringStep, compass, clearSpot, easeOut, morph, heardOn, heardNow, clocks, moving, trustLeftS, mmss, audibleIn, wording } from '../public/map-geo.js';
+import { metresPerPixel, zoomFor, tiles, toScreen, sample, heard, edge, hit, place, leaderUntil, labelSides, ringStep, compass, clearSpot, easeOut, morph, heardOn, heardNow, clocks, moving, trustLeftS, mmss, audibleIn, wording } from '../public/map-geo.js';
 import { staleAfter } from '../public/status.js';
 
 const near = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg ?? ''} expected ${b} ± ${tol}, got ${a}`);
@@ -274,6 +274,58 @@ test('an arrow at the edge slides just far enough along it to clear a passing ma
   assert.equal(after.x, before.x);
   assert.ok(after.y + after.h <= mark.y);
   assert.ok(before.y - after.y <= 16);
+});
+
+test('an edge label keeps its slot when the nearer side of an obstruction switches', () => {
+  const arrow = { hex: 'a', x: -18, y: 186, w: 123, h: 24, order: [0] };
+  const frame = (y, previous) => place([{ ...arrow, previous }], 514, 330, [{ x: 2, y, w: 100, h: 24 }], 20).get('a');
+  const below = frame(166);
+  assert.ok(below.y >= 190);
+  const crowded = frame(175, below);
+  assert.equal(crowded.x, 2);
+  assert.ok(crowded.y >= 199);
+  assert.ok(Math.abs(crowded.y - below.y) < 12);
+  const free = frame(20, crowded);
+  assert.ok(Math.abs(free.y - crowded.y) < 4, 'does not snap back when the obstruction leaves');
+});
+
+test('an edge arrow avoids a trip across a neighbouring tag and back in two draws', () => {
+  const arrow = { hex: 'a', x: -18, y: 186, w: 123, h: 24, order: [0] };
+  const frame = (ys, previous) => {
+    const taken = ys.map((y) => ({ x: 2, y, w: 100, h: 24 }));
+    return place([{ ...arrow, previous }], 514, 330, taken, 20).get('a');
+  };
+  const first = frame([174]);
+  const second = frame([174, 122], first);
+  const third = frame([181], second);
+  assert.ok(second.y >= 146 && second.y + second.h <= 174);
+  assert.ok(Math.abs(second.y - first.y) <= 2);
+  assert.ok(Math.abs(third.y - second.y) <= 2);
+});
+
+test('a tag above the aircraft slides along its top when it meets another name', () => {
+  const mark = { hex: 'a', x: 238, y: 137, w: 118, h: 24, order: [2, 3, 1, 0] };
+  const taken = [{ x: 297, y: 86, w: 61, h: 24 }];
+  let previous = place([mark], 514, 330, taken, 20).get('a');
+  assert.equal(previous.side, 2);
+  for (let x = 239; x <= 280; x++) {
+    const box = place([{ ...mark, x, previous, was: previous.side }], 514, 330, taken, 20).get('a');
+    assert.equal(box.side, 2);
+    assert.ok(box.x + box.w <= 297 && box.x + box.w >= x);
+    assert.ok(Math.abs(box.x - previous.x) <= 3);
+    previous = box;
+  }
+});
+
+test('a forced switch links the label to the aircraft beyond the first draw', () => {
+  const right = { side: 0 };
+  const below = { side: 3 };
+  assert.equal(leaderUntil(undefined, right, 100), 0);
+  below.until = leaderUntil(right, below, 100);
+  assert.ok(below.until > 500);
+  assert.equal(leaderUntil(below, below, 500), below.until, 'no renewal every frame');
+  assert.ok(leaderUntil(below, below, 2000) < 2000);
+  assert.ok(leaderUntil({ side: 0, edge: 0 }, right, 2000) > 2000);
 });
 
 test('aircraft under the zoom buttons keep separate labels that can be tapped', () => {
