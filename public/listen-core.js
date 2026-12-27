@@ -75,13 +75,18 @@ export function createCore({ load, save, send, clock = Date.now, changed = () =>
   // Whether anything is heard in each helicopter window, by both rules in unheard.js. The sound is what the
   // detector on the whole sound finds and what the engine matches; quiet counts only while the engine, which
   // each clip starts again, has a reading too.
-  const [lasting, plain] = [new Map(), new Map()];
+  const [lasting, plain, guarded] = [new Map(), new Map(), new Map()];
   let read = { at: null, hexes: [] }; // that detector's last reading that counts, and the windows quiet() found quiet at it
-  let hushed = false; // the page was last told of such a window
   function tell(sample) {
-    const hexes = unheard(lasting, feed?.windows ?? [], clock(), sample).filter((hex) => read.hexes.includes(hex));
-    hushed = hexes.length > 0;
-    send('hfs:audibility', { at: read.at ?? clock(), hexes, plain: read.hexes });
+    const windows = feed?.windows ?? [];
+    const now = clock();
+    const both = unheard(lasting, windows, now, sample).filter((hex) => read.hexes.includes(hex));
+    // Keep the two decisions above intact, including when each first found quiet. For the
+    // extra check a suspect background keeps the hold just as a noise in this window does.
+    const checked = sample && ear.masked() ? { ...sample, status: { ...sample.status, noise: true } } : sample;
+    const safe = unheard(guarded, windows, now, checked);
+    const hexes = both.filter((hex) => safe.includes(hex));
+    send('hfs:audibility', { at: read.at ?? now, hexes, both, plain: read.hexes });
   }
   function listened(at, sample) {
     read = { at, hexes: quiet(plain, feed?.windows ?? [], clock(), sample) };
@@ -90,6 +95,7 @@ export function createCore({ load, save, send, clock = Date.now, changed = () =>
   function clearQuiet() {
     lasting.clear();
     plain.clear();
+    guarded.clear();
     read = { at: null, hexes: [] };
     tell();
   }
@@ -243,6 +249,8 @@ export function createCore({ load, save, send, clock = Date.now, changed = () =>
       if (!gate()) {
         ear?.update(feed);
         if (lasting.size) tell();
+        // Only the background check may remember a window that went while the slider moved.
+        else if (guarded.size) unheard(guarded, feed.windows ?? [], clock());
       }
       sync();
       return moved;
