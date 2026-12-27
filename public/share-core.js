@@ -9,8 +9,7 @@
 // is not an audio recording, but loud sounds near the microphone, speech among them, do show in
 // it, and the page says so beside its switch. Nothing finer may be added.
 //
-//   const share = createShare({ post, announce, changed, trimmed, clock, storage, locks, gap })
-//       gap             ms between the posts of a backlog (0: no wait)
+//   const share = createShare({ post, announce, changed, trimmed, clock, storage, locks })
 //       locks           Web Locks for one tab to capture unexplained noise
 //       storage         local storage for the last hour of unexplained noise times only
 //       post(text, signal)   sends one batch. A promise of the server's answer: { full: true } when
@@ -99,7 +98,6 @@ export const NOISE_HOUR_MS = 15 * 60_000;
 const HOUR_MS = 3600_000;
 const NOISE_KEY = 'hfs:noise-hour';
 const NOISE_LIMIT = (NOISE_HOUR_MS / 1000) * COLUMNS_S;
-const BULK = 60_000; // characters of spectrogram records in one post at most, short of MAX_POST in log.js
 const RING = (BEFORE_MS / 1000) * COLUMNS_S; // columns remembered, in case they turn out to be wanted
 const CHUNK = 10 * COLUMNS_S; // columns to a `spec` record: 24 KB, 32 KB as base64
 const GAP_MS = 1500 / COLUMNS_S; // a column later than this after the one before it does not follow it
@@ -153,6 +151,9 @@ const mic = ({ status: s, columns, stale }) => ({
   bands: columns.length ? coarse(columns) : undefined,
 });
 
+// shortcut: a record's columns are read back `rate` apart from its first (log.js). At 44.1 kHz they are
+// 125.011 ms apart, so a time read back can be up to 1 ms early by the end of a record, though every column
+// was reserved and checked at its own time. Cutting records to fix it costs extra posts.
 function spec(from, columns) {
   const bytes = new Uint8Array(columns.length * BINS);
   columns.forEach((col, i) => bytes.set(col.bytes, i * BINS));
@@ -163,11 +164,11 @@ const newId = () => [...crypto.getRandomValues(new Uint8Array(8))].map((byte) =>
 
 // `room` is the most characters in one batch and `max` the most kept waiting while the network is
 // down: at a busy airport about 20 minutes of them, 4 MB.
-export function createShare({ post, storage, locks, announce = () => {}, changed = () => {}, trimmed = () => {}, clock = Date.now, id = newId, room = 30_000, max = 4_000_000, gap = 0 }) {
+export function createShare({ post, storage, locks, announce = () => {}, changed = () => {}, trimmed = () => {}, clock = Date.now, id = newId, room = 30_000, max = 4_000_000 }) {
   let session = null; // while sharing: { id, since, n, pending, sending, off }: `since` when it began, `pending` and
   // `sending` a batch not yet through and the sending of it, `off` what cancels that
   let queue = []; // records waiting to be sent, as { text, keep }
-  let bulk = []; // and the chunks of spectrogram, as text: sent after the rest, as many to a post as fit in BULK
+  let bulk = []; // and the chunks of spectrogram, as text: each is a post of its own, after the rest
   let waiting = 0; // characters in both
   let feed = null; // the last `hfs:update`
   let banner = null; // the last status without a match: a new session cannot use an earlier reading
@@ -213,9 +214,6 @@ export function createShare({ post, storage, locks, announce = () => {}, changed
       cut();
       stretch = col.at;
     }
-    // A record's columns are read back as evenly spaced from its first. At 44.1 kHz they are not
-    // quite, so a column off that step starts a new record of the same stretch.
-    else if (chunk.length && col.at - chunk.at(-1).at !== 1000 / COLUMNS_S) cut();
     chunk.push(col);
     sentTo = col.at;
     if (chunk.length === CHUNK) cut();
@@ -361,10 +359,7 @@ export function createShare({ post, storage, locks, announce = () => {}, changed
   // The next batch: records from the front of the line, as many as there is room for (always one).
   // With none of those left, one chunk of spectrogram.
   function pack(s) {
-    // Spectrogram goes after the rest, as many records to a post as fit well inside the server's
-    // MAX_POST (log.js), so that the short records a 44.1 kHz input makes cost no extra requests.
     const batch = queue.length ? [] : [bulk.shift()];
-    for (let size = batch[0]?.length ?? 0; !queue.length && bulk.length && size + bulk[0].length < BULK; size += batch.at(-1).length) batch.push(bulk.shift());
     for (let size = 0; queue.length && (!batch.length || size + queue[0].text.length <= room); size += batch.at(-1).length) batch.push(queue.shift().text);
     waiting -= batch.reduce((sum, text) => sum + text.length, 0);
     return `{"id":"${s.id}","n":${s.n++},"sent":${clock()},"events":[${batch.join(',')}]}`;
@@ -378,9 +373,6 @@ export function createShare({ post, storage, locks, announce = () => {}, changed
         if (answer?.full) return end(true);
         s.pending = null;
         if (answer?.spec === false && s.spec) unspec();
-        // A backlog goes out a post every `gap` ms, so a reconnect never crowds out the flight data
-        // that shares the server's requests a minute with it.
-        if (gap && (queue.length || bulk.length)) await new Promise((done) => setTimeout(done, gap));
       }
     } catch {
       // Not through: said nowhere, and tried again at the next flush.
