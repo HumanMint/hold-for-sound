@@ -397,23 +397,24 @@ const and = list('conjunction');
 const or = list('disjunction');
 
 // What is being heard, as [headline, a few words more]. `status` is the engine's, `name` gives an
-// aircraft's name for its hex, and `stale` is true when flight data has stopped. Only what the engine
-// says now decides the words: an aircraft it named a moment ago is not named any longer once it
-// reports plain noise, because noise that follows a match may be something else.
+// aircraft's name for its hex, and `stale` is true when flight data has stopped. The forecast and
+// banner only affect the words for an empty detection. Only the engine can name a match.
 // The words only change when the facts do. A headline is short enough for one line on a
 // phone, and what follows it for two: listen.css gives them that room and no more.
-export function say({ status, name, stale, demo = false }) {
-  const [head, body] = detection(status, name, stale, demo);
-  return [demo ? `Demo · ${head}` : head, body];
+export function say(input) {
+  const [head, body] = detection(input);
+  return [input.demo ? `Demo · ${head}` : head, body];
 }
 
-function detection(status, name, stale, demo) {
+function detection({ status, name, stale, demo, windows = [], now, holding }) {
   if (status.clipping) return ['Input clipping', 'Lower the input level.'];
   if (status.signal === false) return ['No microphone signal', 'Check it is not muted and the right input is chosen.'];
   if (!status.ready) return [demo ? 'Learning' : 'Learning the background', 'About 20 seconds.'];
   const { heard } = status;
-  // Even during a predicted pass the detector can find nothing to match.
-  if (!heard.length) return ['No match', ''];
+  if (!heard.length) {
+    const expected = holding || (!stale && windows.some((w) => !w.unsure && w.start <= now && now < w.end));
+    return [expected ? 'No match' : 'Listening', ''];
+  }
   if (stale) return ['Noise', 'No flight data to match it to.'];
   const tones = heard.filter((h) => h.how === 'doppler');
   if (tones.length) return [`Hearing ${and(tones.map((h) => name(h.hex)))}`, 'Matched by pitch.'];
