@@ -15,7 +15,7 @@
 //   core.forget()         throw away what was learned at this set
 //   core.again()          learn the background again (the microphone was moved)
 //   core.mute(on)         the browser says the microphone is muted, or is back
-//   To show: feed, source, ear, forecast, heard, tones, fitted, last, list, own, saved, learned(), stale(), inStep()
+//   To show: feed, source, ear, reading, forecast, heard, tones, fitted, last, list, own, saved, learned(), stale(), inStep()
 //   `fitted` is the newest fit of each curve the engine fitted in the last 5 minutes (hear.js `curves`).
 //
 // The rules that keep the warning level right:
@@ -71,6 +71,7 @@ export function createCore({ load, save, send, clock = Date.now, changed = () =>
   let wasStale = false; // the engine in use has been given no tracks, because flight data was old
   let back = 0; // when flight data last turned fresh after being old: passes reaching back before it are not learned
   let cut = false; // flight data that was there has gone old, and not yet come back
+  let waiting = false; // flight data is back, but no new sound reading has met it yet
   let gaps = []; // [[from, to], ...]: the stretches in which flight data was old. The last `to` is Infinity until it is fresh again
   // Whether anything is heard in each helicopter window, by both rules in unheard.js. The sound is what the
   // detector on the whole sound finds and what the engine matches; quiet counts only while the engine, which
@@ -169,6 +170,7 @@ export function createCore({ load, save, send, clock = Date.now, changed = () =>
     }
     if (!old && cut) {
       [back, cut] = [clock(), false];
+      waiting = true;
       gaps.at(-1)[1] = back;
     }
     return (wasStale = old);
@@ -209,6 +211,11 @@ export function createCore({ load, save, send, clock = Date.now, changed = () =>
     get feed() { return feed; },
     get source() { return source; },
     get ear() { return ear; },
+    // Keep the measured levels across a gap. Only a new reading can name aircraft again.
+    get reading() {
+      const s = ear?.status();
+      return waiting && s ? { ...s, heard: [], expected: [] } : s;
+    },
     get forecast() { return forecast; },
     get heard() { return heard; },
     get tones() { return tones; },
@@ -294,6 +301,7 @@ export function createCore({ load, save, send, clock = Date.now, changed = () =>
       since.push(...columns);
       if (s.at == null || s.at === seenAt) return columns;
       seenAt = s.at;
+      if (!old) waiting = false;
       // The engine's level is smoothed over 6 s, so it describes the moment 3 s before.
       if (s.ready && !s.clipping) heard.push({ at: s.at - 3000, rise: s.rise });
       while (heard[0]?.at < s.at - 240_000) heard.shift();
