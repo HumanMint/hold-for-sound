@@ -227,8 +227,8 @@ function uncover(l, width, across, down, used, fits) {
 // Gives each label a box beside its mark, on the first of its sides (0 right, 1 left, 2 above, 3 below,
 // then the four corners) that stays inside the w x h box and clear of `taken` boxes and earlier labels.
 // A label slides along the mark to stay in the box, so a mark at the edge keeps its label. `labels` are
-// { hex, x, y, w, h, narrow, must, order } in priority order, `order` being the sides to try first,
-// best first. One that fits nowhere is tried again at its `narrow` width (a shorter wording), which
+// { hex, x, y, w, h, narrow, must, order, was } in priority order. Keep the previous side (`was`)
+// while clear, then try `order`. One that fits nowhere is tried again at its `narrow` width, which
 // the box reports as `short`; if that fits nowhere either it is left out, unless it is a `must`.
 // shortcut: first fit, nothing is moved to make room, so a crowded moment can leave a later aircraft
 // without a label. It is still drawn, and still in the list on the page.
@@ -255,6 +255,17 @@ export function place(labels, w, h, taken = [], gap = 12) {
       const order = [...(l.order ?? []).map((side) => sides[side]), ...sides];
       // Nothing is clear for a label that must show: keep its first choice on screen and let it overlap.
       box ??= l.must ? { ...order[0], x: Math.max(2, Math.min(w - 2 - width, order[0].x)), y: Math.max(2, Math.min(h - 2 - l.h, order[0].y)), forced: true } : undefined;
+      if (sides[l.was]) order.unshift(sides[l.was]);
+      // A single preferred side pins an off-screen arrow to the edge. Before moving it a whole
+      // side away, try sliding it along that edge just enough to clear the obstruction.
+      if (l.order?.length === 1 && !fits(order[0])) {
+        const first = order[0];
+        const [axis, size] = first.side < 2 ? ['y', 'h'] : ['x', 'w'];
+        const offsets = used.flatMap((b) => [b[axis] - first[size] - 2, b[axis] + b[size] + 2]);
+        const distance = (v) => Math.abs(v - first[axis]);
+        const near = offsets.filter((v) => distance(v) <= gap).sort((a, b) => distance(a) - distance(b));
+        order.splice(1, 0, ...near.map((v) => ({ ...first, [axis]: v })));
+      }
       const clear = order.find(fits) ?? (l.cover && uncover(l, width, across, down, used, fits));
       if (clear) {
         box = clear;
@@ -273,11 +284,15 @@ export const ringStep = (radiusM) => [500, 1000, 2000, 3000, 5000, 10000, 15000,
 
 // The sides to try for an aircraft's label, best first: beside its path, then behind it, and only then
 // ahead, where the label would cover where it is going. `heading` is radians clockwise from north.
-export function labelSides(heading) {
+// Start on the side of the path away from the set, so the label needn't cross the aircraft as it
+// passes. Project the mark's offset from the set (screen pixels) onto the normal to its heading.
+export function labelSides(heading, dx = 0, dy = 0) {
   if (heading == null) return [0, 1, 2, 3];
   const east = Math.sin(heading);
   const north = Math.cos(heading);
-  return Math.abs(east) > Math.abs(north) ? [2, 3, ...(east > 0 ? [1, 0] : [0, 1])] : [0, 1, ...(north > 0 ? [3, 2] : [2, 3])];
+  const across = dx * north + dy * east;
+  if (Math.abs(east) > Math.abs(north)) return [...(across * east > 0 ? [3, 2] : [2, 3]), ...(east > 0 ? [1, 0] : [0, 1])];
+  return [...(across * north < 0 ? [1, 0] : [0, 1]), ...(north > 0 ? [3, 2] : [2, 3])];
 }
 
 const POINTS = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'];
