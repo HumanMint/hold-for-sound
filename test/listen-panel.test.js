@@ -45,7 +45,7 @@ async function listening(t) {
   const voice = createSynth({ sampleRate, background: 50 });
   const start = page.now();
   const head = () => part('.head').textContent;
-  const update = (tracks) => page.send('hfs:update', { at: page.now(), site: SITE, env: 'outdoors', tracks, floor: 60, trim: {}, windows: [], aircraft: [] });
+  const update = (tracks, age = 0) => page.send('hfs:update', { at: page.now(), dataAt: page.now() - age, site: SITE, env: 'outdoors', tracks, floor: 60, trim: {}, windows: [], aircraft: [] });
   for (let s = 0; s < 75; s++) {
     const row = jet((55 - s) * 250 * 0.5144 / 1000);
     const tracks = [syntheticEnvelope(predict(row, SITE, { loss: 0, floor: -Infinity }))];
@@ -55,7 +55,7 @@ async function listening(t) {
     await page.tick(1);
     const deliver = () => port.onmessage({ data: { pcm, frame: (page.now() - start) * sampleRate / 1000 } });
     deliver();
-    if (head() === 'Hearing TST1') return { page, track, head, reading, readings, deliver, poll: () => update(tracks) };
+    if (head() === 'Hearing TST1') return { page, track, head, reading, readings, deliver, poll: (age) => update(tracks, age) };
   }
   assert.fail('The pass never matched');
 }
@@ -84,3 +84,33 @@ test('a stalled microphone loses its match on the same deadline as the banner', 
   deliver();
   assert.equal(head(), 'Hearing TST1', 'fresh audio can match again');
 });
+
+for (const stalled of [false, true]) {
+  test(`fresh flight data cannot revive a match with a ${stalled ? 'stalled' : 'running'} microphone`, async (t) => {
+    const { page, head, reading, readings, poll, deliver } = await listening(t);
+    await poll(19_900);
+    assert.equal(head(), 'Hearing TST1');
+    await page.advance(101);
+    if (!stalled) {
+      await page.send('hfs:status', { state: '' });
+      assert.equal(head(), 'Noise');
+    }
+    // The gap can fall entirely between audio blocks, even between panel redraws.
+    await page.advance(49);
+    await poll();
+    await page.send('hfs:status', { state: 'clear' });
+    assert.equal(head(), 'Listening');
+    assert.equal(readings.children.length, 3, 'no previous aircraft candidates');
+    assert.ok(readings.children.every((line) => !line.textContent.endsWith('—')), 'levels still available');
+    await poll();
+    assert.equal(head(), 'Listening');
+    if (stalled) {
+      await page.advance(Math.floor(reading.at + MIC_FRESH_MS) + 1 - page.now());
+      assert.equal(head(), 'No microphone signal');
+    } else {
+      await page.advance(850);
+      deliver();
+      assert.equal(head(), 'Hearing TST1', 'a new reading can match again');
+    }
+  });
+}
