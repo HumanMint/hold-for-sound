@@ -511,6 +511,24 @@ function keepPlace(focused) {
   }
 }
 
+// Keep the slot through a brief correction at the end of a pass. The time and level go at once.
+const ROW_GRACE_MS = 2000;
+function upcoming(live, now) {
+  const rows = [...live];
+  const active = new Set([...live, ...taxiing].map((w) => w.hex));
+  for (const { w } of listed.values()) {
+    const { hex, flight, t, desc, category } = w;
+    if (active.has(hex)) continue;
+    // Open rows last until dismissed. A closed row gets one grace period, never renewed by a redraw.
+    const open = hex === selected;
+    const removeAt = open ? 0 : w.removeAt ?? (w.start == null ? 0 : now + ROW_GRACE_MS);
+    if (!open && now >= removeAt) continue;
+    const track = update.tracks.find((a) => a.hex === hex && !a.lost);
+    rows.push({ hex, t, desc, category, ...track, flight: track?.flight || flight, inactive: true, removeAt });
+  }
+  return rows;
+}
+
 // One row per aircraft. A row is kept from one second to the next and only moved or changed when it
 // has to be, so the one under the pointer or holding keyboard focus doesn't jump.
 function list(el, items, now, reading) {
@@ -532,6 +550,9 @@ function list(el, items, now, reading) {
     // moveBefore keeps keyboard focus on a row that changes place; browsers without it drop the focus.
     if (at !== li && li.isConnected && el.moveBefore) el.moveBefore(li, at);
     else if (at !== li) el.insertBefore(li, at);
+    // The old description may have wrapped. Reserve its height while the slot is waiting.
+    if (w.inactive && w.hex !== selected) li.style.minHeight ||= `${li.getBoundingClientRect().height}px`;
+    else if (li.style.minHeight) li.style.minHeight = '';
     const ac = w.inactive && !w.path ? {} : feed.get(w.hex) ?? known.get(w.hex)?.ac ?? {};
     listed.set(li, { w, ac });
     fill(li, w, ac, now);
@@ -581,7 +602,8 @@ function fill(li, w, ac, now) {
   li.querySelector('.level').hidden = !!w.inactive;
   if (w.inactive) {
     set('when', '—');
-    for (const name of ['lasts', 'doing', 'loud']) set(name, '');
+    for (const name of ['lasts', 'loud']) set(name, '');
+    set('doing', CLASS_NAME[w.category] ?? '');
     set('sure', now == null ? '—' : w.path ? 'Not expected to be heard' : 'No current prediction');
     return;
   }
@@ -808,19 +830,12 @@ function render() {
   // A row that changes place or list can lose keyboard focus: put it back on the same aircraft.
   const focused = document.activeElement.closest('.traffic li');
   const restore = keepPlace(focused);
-  // An open row can outlive its prediction. Keep only its identity and a fresh track, never
-  // the old window. It belongs to the display alone, not the warning, log or empty sky count.
-  const picked = (w) => w.hex === selected;
-  const reading = selected && [...listed.values()].find(({ w }) => picked(w));
-  let rows = live;
-  if (reading && !live.some(picked) && !taxiing.some(picked)) {
-    const { hex, flight, t, desc, category } = reading.w;
-    const track = update.tracks.find((w) => picked(w) && !w.lost);
-    rows = [...live, { hex, t, desc, category, ...track, flight: track?.flight || flight, inactive: true }];
-  }
+  // Retained rows belong to the display alone. They never count toward warnings or the log.
+  const rows = upcoming(live, now);
+  const reading = selected && [...listed.values()].some(({ w }) => w.hex === selected);
   put(traffic.querySelector('h2'), rows.length > live.length ? 'Aircraft' : "Aircraft you'll hear");
   listed.clear();
-  list($('upcoming'), rows, now, reading);
+  list($('upcoming'), rows, now, reading || rows.length > live.length);
   list($('ground'), taxiing, now, reading);
   if (focused && !document.activeElement.closest('.traffic li')) document.querySelector(`.traffic li[data-hex="${focused.dataset.hex}"] button`)?.focus({ preventScroll: true });
   put($('none'), fast || taxi || !site.runways ? 'None predicted.' : `None in the next ${HORIZON_S / 60} minutes.`);

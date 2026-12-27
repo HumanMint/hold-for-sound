@@ -117,6 +117,38 @@ test('an ended pass stays open through a feed outage, with no quiet claim, and c
   assert.equal(list.children.length, 0);
 });
 
+test('a brief gap in a pass clears the time but leaves the following row in place', async (t) => {
+  const page = await once(t, pair(0, 10));
+  const list = page.$('upcoming');
+  const [first, next] = list.children;
+  first.getBoundingClientRect = () => ({ height: 117 });
+  const windows = latest(page, 'update').windows;
+  const pass = windows.shift();
+  const redraw = () => page.send('hfs:audibility', null);
+  await redraw();
+  assert.equal(list.children[0], first);
+  assert.equal(list.children[1], next);
+  assert.equal(first.querySelector('.when').textContent, '—');
+  assert.equal(first.querySelector('.lasts').textContent, '');
+  assert.equal(first.querySelector('.level').hidden, true);
+  assert.equal(first.style.minHeight, '117px');
+  assert.equal(windows.length, 1);
+  await page.advance(500);
+  windows.unshift(pass);
+  await redraw();
+  assert.equal(list.children[0], first);
+  assert.equal(first.querySelector('.when').textContent, 'Now');
+  assert.equal(first.querySelector('.level').hidden, false);
+  assert.equal(first.style.minHeight, '');
+  windows.shift();
+  await redraw();
+  await page.tick(1);
+  assert.equal(list.children[1], next);
+  await page.tick(2);
+  assert.equal(list.children.length, 1);
+  assert.equal(list.children[0], next);
+});
+
 test('while reading one aircraft the others keep their order and new ones join at the end', async (t) => {
   let planes = pair(8, 10);
   const page = await open(t, { saved: saved(), answer: () => sky(planes) });
@@ -161,6 +193,9 @@ test('on a phone the page keeps the open aircraft in place when a row above goes
   row.getBoundingClientRect = () => ({ top: 900 + list.children.indexOf(row) * 95 - root.scrollTop, bottom: 700 });
   latest(page, 'update').windows.shift();
   await page.tick(1);
+  assert.equal(list.children[1], row);
+  assert.equal(row.getBoundingClientRect().top, 85);
+  await page.tick(2);
   assert.equal(list.children[0], row);
   assert.equal(row.getBoundingClientRect().top, 85);
 });
@@ -433,8 +468,11 @@ test('the hold goes into checking at its end and stays until confirmation runs o
   await page.advance(1);
   checkState(page, 'hold', 'Hold');
   assert.equal(page.said().what, 'Checking flight data');
+  assert.equal(page.$('upcoming').children[0].querySelector('.when').textContent, '—');
+  assert.equal(page.$('none').hidden, false);
+  await page.advance(3000);
   assert.equal(page.$('upcoming').children.length, 0);
-  await page.advance(19_999);
+  await page.advance(16_999);
   checkState(page, 'hold', 'Hold');
   await page.advance(1);
   checkState(page, 'clear', 'Clear');
