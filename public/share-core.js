@@ -215,23 +215,31 @@ export function createShare({ post, storage, announce = () => {}, changed = () =
   }
   // Reserve the noise columns together before queuing them. If the allowance cannot
   // be read or saved, aircraft and marks still work but no noise alone can be sent.
-  function reserve(cols, now) {
+  function reserve(cols) {
     const key = 'hfs:noise-hour';
     const allowed = new Set();
     try {
-      const times = storage ? JSON.parse(storage.getItem(key) ?? '[]') : spent;
-      if (!Array.isArray(times) || !times.every(Number.isSafeInteger)) return allowed;
-      const active = times.filter((at) => at > now - HOUR_MS);
+      const times = storage ? JSON.parse(storage.getItem(key) ?? '[]') : [];
+      if (!Array.isArray(times) || !times.every((at, i) => Number.isSafeInteger(at) && (!i || at >= times[i - 1]))) return allowed;
+      // Another tab can have pruned a time our buffered sound still needs.
+      // Merge the sorted lists, matching common reservations one for one:
+      // two tabs can each have paid for a column at the very same millisecond.
+      const active = [];
+      let i = 0;
+      for (const at of times) {
+        while (i < spent.length && spent[i] < at) active.push(spent[i++]);
+        if (spent[i] === at) i++;
+        active.push(at);
+      }
+      while (i < spent.length) active.push(spent[i++]);
       for (const col of cols) {
         while (active.length && active[0] <= col.at - HOUR_MS) active.shift();
         if (active.length >= (NOISE_HOUR_MS / 1000) * COLUMNS_S) continue;
         active.push(col.at);
         allowed.add(col);
       }
-      if (allowed.size || active.length !== times.length) {
-        active.sort((a, b) => a - b);
-        storage?.setItem(key, JSON.stringify(active));
-      }
+      if (allowed.size) active.sort((a, b) => a - b);
+      if (storage && (active.length !== times.length || active.some((at, i) => at !== times[i]))) storage.setItem(key, JSON.stringify(active));
       spent = active;
       return allowed;
     } catch {
@@ -243,7 +251,7 @@ export function createShare({ post, storage, announce = () => {}, changed = () =
   const inside = (ranges, col) => ranges.some(({ from, to }) => Math.min(col.at, col.measured) >= from && Math.max(col.at, col.measured) <= to);
   function capture(cols) {
     const noise = cols.filter((col) => col.at > sentTo && !inside(wanted, col) && inside(noiseWanted, col));
-    const allowed = noise.length && reserve(noise, noise[0].at);
+    const allowed = noise.length && reserve(noise);
     for (const col of cols) {
       if (col.at <= sentTo) continue;
       if (inside(wanted, col) || (allowed && allowed.has(col))) take(col);
@@ -360,7 +368,6 @@ export function createShare({ post, storage, announce = () => {}, changed = () =
       if (session) end();
       session = { id: id(), since: clock(), n: 0, pending: null, sending: null, off: new AbortController(), spec: true };
       [key, micAt] = ['', 0];
-      reserve([], session.since);
       if (feed) place();
       recordStatus();
       announce(session.id, session.since);
@@ -433,10 +440,6 @@ export function createShare({ post, storage, announce = () => {}, changed = () =
       noiseFrom = noise ? (noiseFrom ?? at - 1000) : null; // from the start of its first second
       if (noise && !aircraft && at - noiseFrom >= NOISE_MS) want(noiseFrom - AROUND_MS, at + AROUND_MS, true);
       recordColumns(columns);
-      // Age out the allowance even in quiet, but the oldest buffered column can
-      // still be wanted when the next noise reaches 20 s.
-      const oldest = ring[0]?.at ?? at;
-      if (spent.length && spent[0] <= oldest - HOUR_MS) reserve([], oldest);
     },
 
     mark(heard) {
