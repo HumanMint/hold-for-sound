@@ -19,6 +19,30 @@ frame.onload = async () => {
   const rect = (s) => find(s).getBoundingClientRect();
   const next = () => new Promise((done) => requestAnimationFrame(done));
   await doc.fonts.ready;
+  const bar = find('#bar');
+  bar.hidden = false;
+  const note = find('#bar .note');
+  for (const width of [320, 360, 390, 430]) for (const size of [16, 24, 32]) {
+    frame.width = width;
+    root.style.fontSize = size + 'px';
+    find('#bar .count').textContent = '7:59';
+    note.textContent = 'Takeoffs not predicted';
+    check(note.scrollWidth <= note.clientWidth + 1 && rect('#bar .note').bottom <= rect('#bar').bottom,
+      'Countdown crowded out the runway warning at ' + width + 'px, text ' + size);
+    find('#bar .count').textContent = '';
+    for (const match of ['Mic hears WJA1234 +1', 'Demo hears WWA2234 +1']) {
+      note.textContent = match + '\nTakeoffs not predicted';
+      const range = doc.createRange();
+      range.setStart(note.firstChild, match.length + 1);
+      range.setEnd(note.firstChild, note.textContent.length);
+      const warning = range.getBoundingClientRect();
+      const box = rect('#bar .note');
+      check(warning.right <= box.right + 1 && warning.bottom <= box.bottom + 1 && box.bottom <= rect('#bar').bottom,
+        'Runway warning cut off at ' + width + 'px, text ' + size);
+    }
+  }
+  bar.hidden = true;
+  root.style.fontSize = '';
   for (const width of [360, 820]) {
     frame.width = width;
     const mark = find('#marks button');
@@ -147,6 +171,7 @@ frame.srcdoc = `<!doctype html><html data-started>
 <link rel="stylesheet" href="../public/share.css">
 <link rel="stylesheet" href="../public/listen.css">
 <body>
+<div id="bar" class="clear" data-runways-unknown hidden><span class="lamp"></span><span class="word">Clear</span><span class="count"></span><span class="note"></span></div>
 <header>
   <h1>Hold for Sound</h1>
   <div class="set-summary"><span id="where">The set at the airport</span><span id="levels">Indoors, 35 dBA</span></div>

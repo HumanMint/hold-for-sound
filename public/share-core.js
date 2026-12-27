@@ -37,7 +37,8 @@
 //           demo sound has tuned the page.
 //   status  { at, state, until, checking, early, unsure }    the banner changed, as app.js's `hfs:status`
 //           says it: 'hold', 'soon', 'clear', or '' for no data, and what it counts down to. Also what it
-//           was showing when the session began.
+//           was showing when the session began. A Hold based only on a sound match is included
+//           only when that match could itself be shared. Otherwise the flight forecast stands.
 //   tune    { at, floor, trim, demo }     what the microphone (or the demo) told the page it had learned
 //   listen  { at, rate }                  the microphone started, or started again, at this sample rate
 //   mic     { at, ready, signal, level, background, rise, noise, expected, heard, stale, bands }    once a second.
@@ -163,7 +164,7 @@ export function createShare({ post, announce = () => {}, changed = () => {}, tri
   let bulk = []; // and the chunks of spectrogram, as text: each is a post of its own, after the rest
   let waiting = 0; // characters in both
   let feed = null; // the last `hfs:update`
-  let banner = null; // the last `hfs:status`
+  let banner = null; // the last status without a match: a new session cannot use an earlier reading
   let key = ''; // the set and environment the last `site` record was for
   let demo = false; // the demo sound has tuned the page
   let micAt = 0; // `at` of the last second of microphone recorded
@@ -247,6 +248,19 @@ export function createShare({ post, announce = () => {}, changed = () => {}, tri
     add({ ...site(feed), at: Math.max(feed.at, session.since) }, true);
   }
 
+  // Compare only the fields that go on the wire. Even a duplicate Clear at the instant a
+  // private match expires would reveal when it ended.
+  function recordStatus(d) {
+    const at = clock();
+    if (at < session.since) return;
+    const record = status(null, d);
+    const value = JSON.stringify(record);
+    // An ordinary Hold is sent again on purpose when the mic place changes.
+    if (value === session.lastStatus && (d.state !== 'hold' || d.match)) return;
+    session.lastStatus = value;
+    add({ ...record, at });
+  }
+
   function end(full) {
     session.off.abort();
     session = null;
@@ -287,7 +301,7 @@ export function createShare({ post, announce = () => {}, changed = () => {}, tri
       session = { id: id(), since: clock(), n: 0, pending: null, sending: null, off: new AbortController(), spec: true };
       [key, micAt] = ['', 0];
       if (feed) place();
-      if (banner) add(status(clock(), banner));
+      if (banner) recordStatus(banner);
       announce(session.id);
       this.flush(); // the server learns of the session now, so that it keeps the feed from the next poll on
     },
@@ -307,8 +321,11 @@ export function createShare({ post, announce = () => {}, changed = () => {}, tri
     },
 
     status(d) {
-      banner = d;
-      if (session) add(status(clock(), d));
+      banner = d.match?.otherwise ?? d;
+      if (!session) return;
+      // The same lookback as the microphone record below, measured from the reading itself.
+      const allowed = d.match?.demo === false && d.match.at - LOOK_MS >= session.since;
+      recordStatus(allowed ? d : banner);
     },
 
     tune(d) {
