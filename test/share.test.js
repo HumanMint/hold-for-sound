@@ -35,11 +35,12 @@ function rig({ answer = () => ({ ok: true }), ...options } = {}) {
   const r = { now: START, posts: [], said: [], full: 0 };
   r.share = createShare({
     clock: () => r.now,
-    announce: (id) => r.said.push(id),
+    announce: (id, since) => { r.said.push(id); r.since = since; },
     changed: () => r.full++,
     post: async (text) => (r.posts.push(text), answer(text)),
     ...options,
   });
+  r.heard = (d) => r.share.heard({ ...d, since: r.since });
   r.events = () => r.posts.flatMap((text) => JSON.parse(text).events);
   r.kinds = () => r.events().map((e) => e.k);
   // Every column of spectrogram sent, in the order sent: when it was, the stretch it was sent as part of, and its bytes.
@@ -71,7 +72,7 @@ const expecting = { expected: [{ hex: 'aaa111', level: 50, swing: null }] };
 function hear(r, from, to, status = () => ({}), more) {
   for (let s = from; s <= to; s++) {
     r.now = START + s * 1000;
-    r.share.heard(second(s, status(s), more));
+    r.heard(second(s, status(s), more));
   }
 }
 // The stretches sent, as [from, first column, last column, columns] in seconds after START.
@@ -237,10 +238,11 @@ test('a batch is what the server stores: the set by its coordinates, each poll w
 });
 
 // The listening panel hearing a jet over a 50 dB background for `seconds`, with the page warning at 60:
-// it is heard by its swell and filed after its louder aft tail has faded. Everything the panel reports goes to `share`.
+// it is heard by its swell and filed after its louder aft tail has faded. Only the separate detector reports to `share`.
 function listen(r, kind, seconds) {
   const reports = [];
-  const core = createCore({ load: () => null, save() {}, send: (name, detail) => { if (name === 'hfs:tune') r.share.tune(detail); }, clock: () => r.now, report: (d) => (reports.push(d), r.share.heard(d)) });
+  const core = createCore({ load: () => null, save() {}, send: (name, detail) => { if (name === 'hfs:tune') r.share.tune(detail); }, clock: () => r.now, report: (d) => reports.push(d) });
+  core.share(r.since, (d) => r.share.heard(d));
   const voice = createSynth({ sampleRate: RATE, background: 50 });
   const ac = jet('aaa111', 55);
   const known = new Map();
@@ -650,10 +652,10 @@ test('a stretch is stored by the server and read back into dB by bin and time, r
   for (let s = 1; s <= 25; s++) {
     const d = second(s, expecting);
     for (const col of d.columns) levels.set(col.at, (col.db = Float32Array.from({ length: BINS }, (_, b) => any(col.at, b))));
-    r.share.heard(d);
+    r.heard(d);
   }
   await r.share.flush();
-  for (let s = 100; s <= 104; s++) r.share.heard(second(s, expecting)); // a second stretch, much later
+  for (let s = 100; s <= 104; s++) r.heard(second(s, expecting)); // a second stretch, much later
   await r.share.flush();
 
   const files = readdirSync(dir).sort();
@@ -714,6 +716,23 @@ test('switching off cancels a batch on its way, and the next session has a line 
   assert.equal(signals[1].aborted, false);
 });
 
+test('late audio from before consent and a clip flag from across the switch stay local', () => {
+  function readings(late) {
+    const core = createCore({ load: () => null, save() {}, send() {}, clock: () => START });
+    core.update(update(START, []));
+    core.begin('mic', RATE);
+    const out = [];
+    core.share(START, (d) => out.push(d));
+    const block = new Float32Array(RATE / 4).fill(0.001);
+    // The wall clock puts this block after the switch but its frame number places it before.
+    if (late) core.hear(new Float32Array(block.length).fill(0.5), START + 250, false, false);
+    for (let i = 2; i <= 12; i++) core.hear(block, START + i * 250, late && i === 2);
+    assert.ok(out.some((d) => d.columns?.length));
+    return out;
+  }
+  assert.deepEqual(readings(true), readings(false));
+});
+
 test('nothing heard before the switch went on is sent, not even the rest of that second', async () => {
   const r = rig();
   hear(r, 1, 9);
@@ -758,7 +777,7 @@ test('nothing measured before the switch went on is sent: not a pass, not what t
   };
   for (let s = 61; s <= 150; s++) {
     r.now = START + s * 1000;
-    r.share.heard(second(s, named, { observations: filed[s] ?? [] }));
+    r.heard(second(s, named, { observations: filed[s] ?? [] }));
   }
   r.share.update(update(since - 1000, [])); // an update made before, arriving after
   await r.share.flush();
@@ -788,7 +807,7 @@ test('the line under the switch, and the privacy notice, say when the spectrogra
   assert.ok(!line.includes('aircraft or aircraft-like noise') && !about.includes('aircraft or aircraft-like noise'));
 });
 
-test('the log says what the banner said, held hold and all, not a reckoning of its own', async () => {
+test('the log keeps the flight forecast’s check even when the windows say clear', async () => {
   const r = rig();
   const ac = jet('aaa111', 60);
   r.share.update(update(r.now, [ac(r.now)]));

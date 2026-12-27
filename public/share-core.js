@@ -15,11 +15,12 @@
 //                       (log.js), anything else once the batch is dealt with. It rejects when the batch
 //                       did not get through, and the same batch is sent again next time.
 //                       `signal` aborts when sharing is switched off: the request is to be cancelled.
-//       announce(id)    the session's id while sharing, or null: app.js names it in its feed requests
+//       announce(id, since)    the session and the earliest sample allowed, or null when off
 //       changed()       `on` went false by itself, because the log is full
 //       trimmed()       `spec` went false: the log has no more room for spectrogram
 //   share.start()   share.stop()       the switch. Nothing is kept, recorded or sent before start().
-//   share.update(d)  share.status(d)  share.tune(d)  share.heard(d)     the page's events, every one
+//   share.update(d)  share.status(d)  share.tune(d)  share.heard(d)     the page's events.
+//   Only hfs:measurement from the current session goes to heard(), never the panel's hfs:heard.
 //   share.mark(heard)                  the person hears an aircraft (true), or says it is quiet (false)
 //   share.flush()                      send what is waiting: every 20 s, after a mark, when the page is hidden.
 //                                      The spectrogram goes last, so the rest is not kept waiting behind it.
@@ -31,14 +32,12 @@
 //   site    { at, lat, lon, elevM, airports, env }    first, and again when the set or environment changes.
 //           Coordinates as the page uses them. Never the address typed or the place's name.
 //   poll    { at, age, n, floor, learned, trim, demo, windows, taxi }    every `hfs:update`.
-//           `age` is the feed's delay in seconds and `n` how many aircraft it listed. What the banner
-//           made of it is the `status` that follows. A window is { hex, flight, t, cat, phase, airport,
+//           `age` is the feed's delay in seconds and `n` how many aircraft it listed. Windows omit
+//           microphone timing adjustments. A window is { hex, flight, t, cat, phase, airport,
 //           runway, start, end, peak, dist, alt, seen, lost, unsure }: `seen` is how many seconds old its position was. `demo: true` while the
 //           demo sound has tuned the page.
-//   status  { at, state, until, checking, early, unsure }    the banner changed, as app.js's `hfs:status`
-//           says it: 'hold', 'soon', 'clear', or '' for no data, and what it counts down to. Also what it
-//           was showing when the session began. A Hold based only on a sound match is included
-//           only when that match could itself be shared. Otherwise the flight forecast stands.
+//   status  { at, state, until, checking, early, unsure }    the flight-only prediction at the start
+//           and whenever it changes. Only a match from this session can extend its Hold.
 //   tune    { at, floor, trim, demo }     what the microphone (or the demo) told the page it had learned
 //   listen  { at, rate }                  the microphone started, or started again, at this sample rate
 //   mic     { at, ready, signal, level, background, rise, noise, expected, heard, stale, bands }    once a second.
@@ -58,6 +57,7 @@
 //           chunks with one `from` follow each other without a gap. See "The spectrogram" below for when.
 
 import { BINS, FMIN, FMAX } from './hear.js';
+import { MIC_FRESH_MS } from './unheard.js';
 
 const PER = 8; // of the engine's bins to a band: a sixth of an octave
 export const BANDS = BINS / PER; // 38, from 50 Hz to 4 kHz
@@ -248,20 +248,31 @@ export function createShare({ post, announce = () => {}, changed = () => {}, tri
     add({ ...site(feed), at: Math.max(feed.at, session.since) }, true);
   }
 
-  // Compare only the fields that go on the wire. Even a duplicate Clear at the instant a
-  // private match expires would reveal when it ended.
-  function recordStatus(d) {
+  // A shared match can only raise the flight forecast, never feed back into its history.
+  // The page's alarms follow its own microphone, so expire this match independently.
+  function recordStatus() {
+    if (!session || !banner) return;
+    clearTimeout(session.alarm);
     const at = clock();
     if (at < session.since) return;
+    const m = session.match;
+    let d = banner;
+    if (banner.state && banner.state !== 'hold' && m && at >= m.at && at - m.at <= MIC_FRESH_MS) {
+      const until = banner.deadlines?.find(([hex, end]) => end > at && m.hexes.includes(hex))?.[1];
+      if (until) {
+        d = { state: 'hold', checking: true, until };
+        session.alarm = setTimeout(recordStatus, Math.min(until, Math.floor(m.at + MIC_FRESH_MS) + 1) - at);
+      }
+    }
     const record = status(null, d);
     const value = JSON.stringify(record);
-    // An ordinary Hold is sent again on purpose when the mic place changes.
-    if (value === session.lastStatus && (d.state !== 'hold' || d.match)) return;
+    if (value === session.lastStatus) return;
     session.lastStatus = value;
     add({ ...record, at });
   }
 
   function end(full) {
+    clearTimeout(session.alarm);
     session.off.abort();
     session = null;
     [queue, bulk, waiting, ring, chunk, until, noiseUntil, noiseFrom, spent, sentTo] = [[], [], 0, [], [], 0, 0, null, [], 0];
@@ -301,8 +312,8 @@ export function createShare({ post, announce = () => {}, changed = () => {}, tri
       session = { id: id(), since: clock(), n: 0, pending: null, sending: null, off: new AbortController(), spec: true };
       [key, micAt] = ['', 0];
       if (feed) place();
-      if (banner) recordStatus(banner);
-      announce(session.id);
+      recordStatus();
+      announce(session.id, session.since);
       this.flush(); // the server learns of the session now, so that it keeps the feed from the next poll on
     },
 
@@ -312,20 +323,22 @@ export function createShare({ post, announce = () => {}, changed = () => {}, tri
     },
 
     update(d) {
+      if (d.flight) d = { ...d, ...d.flight };
       feed = d;
       if (!session) return;
       const moved = key !== `${d.site.lat},${d.site.lon} ${d.env}`;
-      if (moved) place();
+      if (moved) {
+        session.match = null;
+        place();
+      }
       add(poll(d, demo));
       if (moved) this.flush(); // a session that began before the first update is made known to the server here
     },
 
     status(d) {
-      banner = d.match?.otherwise ?? d;
-      if (!session) return;
-      // The same lookback as the microphone record below, measured from the reading itself.
-      const allowed = d.match?.demo === false && d.match.at - LOOK_MS >= session.since;
-      recordStatus(allowed ? d : banner);
+      banner = d.flight ?? d;
+      if (session && !banner.state) session.match = null;
+      recordStatus();
     },
 
     tune(d) {
@@ -336,18 +349,25 @@ export function createShare({ post, announce = () => {}, changed = () => {}, tri
     // A second of listening (listen-core.js). Nothing the demo sound produced is recorded, or remembered,
     // and no column whose audio began before the switch went on.
     heard(d) {
+      if (!session || d.demo || d.since !== session.since) return;
+      if (d.reset) {
+        session.match = null;
+        recordStatus();
+        return;
+      }
       const { at, expected, heard, noise } = d.status;
-      if (!session || d.demo || at == null) return;
+      if (at == null || at < session.since) return;
+      const named = !d.stale && d.status.ready && d.status.signal && !d.status.clipping
+        ? heard.filter((h) => h.hex && (h.how === 'doppler' || h.how === 'envelope')).map((h) => h.hex)
+        : [];
+      session.match = named.length ? { at, hexes: named } : null;
+      recordStatus();
       if (at - micAt > 5000) add({ k: 'listen', at: Math.round(at), rate: d.rate });
       if (at - micAt > 2000) noiseFrom = null; // the microphone stopped: noise after it is another noise
       micAt = at;
       const columns = d.columns.filter((col) => col.at - REACH_MS >= session.since);
-      // What the engine says rests on the sound before it too: whether there is any on the second, its
-      // level on the 6 s, and what it makes of the sound (noise, and the aircraft it names, by tones
-      // looked for over 30 s) on the 30 s. None of that is sent until it rests on sound from after the
-      // switch went on. Nor is a pass any part of which was measured earlier.
-      // shortcut: the background is a long-run quiet level and still rests partly on earlier minutes,
-      // and so do `rise` and a pass's `rise` and `floor`, which are measured against it.
+      // Keep the existing recording limits too. A timeout alone cannot establish consent:
+      // even a recent match can depend on a much older background or loudness history.
       const after = (ms) => at - ms >= session.since;
       const record = mic({ ...d, columns: columns.length === d.columns.length ? columns : [] });
       if (!after(1000)) record.signal = null;

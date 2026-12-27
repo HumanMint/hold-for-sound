@@ -57,6 +57,13 @@ let stream = null; // the microphone
 let audio = null; // and its AudioContext
 let timer; // the demo's
 const clock = createClock();
+let fromFrame = 0;
+document.addEventListener('hfs:share', ({ detail }) => {
+  // Also cut at the audio clock. A block queued before consent can arrive late, even
+  // as the wall-clock estimate is being reset after the browser suspended the input.
+  fromFrame = audio ? Math.ceil(audio.currentTime * audio.sampleRate) : 0;
+  core.share(detail.since, (d) => send('hfs:measurement', d));
+});
 
 const name = (hex) => core.forecast.planes.get(hex)?.name ?? hex;
 
@@ -67,8 +74,8 @@ const cols = { at: new Float64Array(COLS), shade: new Uint8Array(COLS * BINS), n
 let behind = false; // columns arrived while the page was hidden, and are not on the tape yet
 
 // A stretch of audio from either source, with the wall-clock time of its last sample.
-function hear(pcm, end, clipped) {
-  for (const col of core.hear(pcm, end, clipped)) {
+function hear(pcm, end, clipped, afterSwitch) {
+  for (const col of core.hear(pcm, end, clipped, afterSwitch)) {
     const i = cols.n++ % COLS;
     cols.at[i] = col.at;
     const q = cols.shade.subarray(i * BINS, (i + 1) * BINS);
@@ -99,6 +106,7 @@ function stop() {
   stream?.getTracks().forEach((track) => track.stop());
   audio?.close();
   stream = audio = null;
+  fromFrame = 0;
   problem = '';
   core.stop();
   clear();
@@ -135,7 +143,11 @@ async function listen(device) {
     begin('mic', context.sampleRate / every);
     // One channel in whatever the input has, and no output: nothing reaches the speakers.
     const tap = new AudioWorkletNode(context, 'hfs-tap', { numberOfOutputs: 0, channelCount: 1, channelCountMode: 'explicit', processorOptions: { every } });
-    tap.port.onmessage = ({ data }) => mine === run && hear(data.pcm, clock.stamp((data.frame / context.sampleRate) * 1000, Date.now()), data.clipped);
+    tap.port.onmessage = ({ data }) => {
+      if (mine !== run) return;
+      const end = clock.stamp((data.frame / context.sampleRate) * 1000, Date.now());
+      hear(data.pcm, end, data.clipped, data.frame - data.pcm.length * every >= fromFrame);
+    };
     context.createMediaStreamSource(mic).connect(tap);
     const [track] = mic.getAudioTracks();
     track.onended = () => mine === run && fail('unplugged');
