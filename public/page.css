@@ -367,6 +367,7 @@ main:has(#status[data-stale]) .traffic { --ink: var(--ink-2); color: var(--ink);
   #log span { grid-area: 2 / 1 / auto / -1; }
 }
 #log li::before { content: ''; grid-area: 1 / 2; width: 0.625rem; height: 0.625rem; background: var(--clear); border-radius: 50%; }
+#log [data-kind='advisory']::before { background: var(--ink-2); }
 #log [data-kind='soon']::before { background: var(--soon); border-radius: 0; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
 #log [data-kind='hold']::before { background: var(--hold); border-radius: 0; }
 
