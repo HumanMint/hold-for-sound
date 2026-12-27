@@ -84,7 +84,7 @@ test('public mode keeps the stats private, refuses unconsented uploads and bound
   assert.deepEqual(JSON.parse((await request('/api/log')).body), { on: false });
   assert.equal((await request('/api/log', {}, 'POST')).status, 403);
   assert.equal((await request('/api/aircraft?lat=33.938&lon=-118.440')).status, 200);
-  for (let i = 0; i < 300; i++) assert.equal((await request('/api/log', { 'cf-connecting-ip': '192.0.2.1' })).status, 200);
+  for (let i = 0; i < 600; i++) assert.equal((await request('/api/log', { 'cf-connecting-ip': '192.0.2.1' })).status, 200);
   assert.equal((await request('/api/log', { 'cf-connecting-ip': '192.0.2.1' })).status, 429);
   assert.equal((await request('/other/../api/log', { 'cf-connecting-ip': '192.0.2.1' })).status, 429);
   assert.equal((await request('http://example.test/api/log')).status, 400);
@@ -167,7 +167,7 @@ test('only active opt-in permits optional activity and session writes; revocatio
   pending.flushHeaders();
   await new Promise(done=>setTimeout(done,200)); // the pending request reaches the server before revocation
   const lookup = request('/api/geocode?q=34.06,-118.25', headers);
-  for (let i = 0; i < 300; i++) await request('/api/log', geo);
+  for (let i = 0; i < 600; i++) await request('/api/log', geo);
   assert.equal((await request('/api/log', geo)).status, 429, 'quota really is exhausted before withdrawal');
   assert.equal((await request('/api/log', geo)).status, 429);
   assert.equal((await request('/api/sharing', headers, 'DELETE')).status, 200);
@@ -697,7 +697,7 @@ test('sharing: six live grants per client address, and posts capped per grant an
     return (await request('/api/log', { 'cf-connecting-ip': ip, 'x-hfs-share': g.token }, 'POST', port, text)).status;
   };
   let minute = 0;
-  const later = () => writeFile(clock, String(++minute * 61_000)); // past the 300-a-minute API limit
+  const later = () => writeFile(clock, String(++minute * 61_000)); // past the 600-a-minute API limit
 
   // One grant, posted to from four addresses: it stops at 24 MB.
   const one = await grant('192.0.2.20');
@@ -1006,7 +1006,7 @@ test('sharing: a grant is exchanged, or closed, only by its own network, and exc
     assert.equal(next.status, 200, `exchange ${i + 1}`);
     assert.equal((await s.request('/api/sharing', { 'x-hfs-share': g.token }, 'DELETE')).status, 200);
     g = JSON.parse(next.body);
-    if (i % 40 === 39) await s.at(61_000 * (2 + i)); // past the 300-a-minute API limit
+    if (i % 40 === 39) await s.at(61_000 * (2 + i)); // past the 600-a-minute API limit
   }
   for (let i = 0; i < 11; i++) {
     const fresh = await s.ask('192.0.2.72');

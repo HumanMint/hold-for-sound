@@ -542,7 +542,8 @@ async function handle(req, res) {
           if (callers.size >= 5000) callers.delete(callers.keys().next().value);
           callers.set(who, hit = { at: now, count: 0 });
         }
-        if (++hit.count > 300) {
+        // 600: two dozen pages behind one address poll about 290 times a minute, and sharing uploads share the count.
+        if (++hit.count > 600) {
           seen.count('refused');
           res.setHeader('retry-after', '60');
           return json(429, { error: 'Too many requests. Try again in a minute.' });
