@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createCore } from '../public/listen-core.js';
 import { open, saved, sky, jet } from './fixtures/page.mjs';
 
 // What the page says over time, from app.js itself on a page with nothing real in it (fixtures/page.mjs).
@@ -232,6 +233,20 @@ test('a 59 → 62 → 60 second correction keeps Heads up only for the same appr
   checkState(page, 'hold', 'Hold');
 });
 
+test('a corrected arrival cannot keep Heads up through stale flight data', async (t) => {
+  let calls = 0;
+  const page = await open(t, { saved: saved(), answer() {
+    if (++calls === 1) return sky([jet(8)], { age: 19 });
+    return sky([jet(10)]);
+  } });
+  checkState(page, 'soon', 'Heads up');
+  page.doc.addEventListener('hfs:update', ({ detail }) => { detail.windows[0].start = page.now() + 62_000; });
+  await page.tick(2);
+  checkState(page, '', 'No data');
+  await page.tick(3);
+  checkState(page, 'clear', 'Clear');
+});
+
 test('only a displayed Heads up gets a warning in the log, including a second transition within five minutes', async (t) => {
   const page = await once(t, [jet(10)]);
   const log = () => page.$('log').children.filter((li) => li.dataset.kind === 'soon' || /Heads up/.test(li.firstChild.textContent));
@@ -272,6 +287,69 @@ test('overlapping passes keep one name as their order and end change, even when 
 const match = (page, hex, how = 'envelope', demo = false) => page.send('hfs:heard', {
   demo, stale: false, status: { at: page.now(), ready: true, signal: true, noise: false, heard: [{ hex, how }] },
 });
+
+test('an active helicopter cannot shorten the flight check countdown from the other quiet rules', async (t) => {
+  const page = await once(t, [jet(1, { t: 'R44', category: 'A7', gs: 0, alt_baro: 1000 })], { every: 60 });
+  const [w] = latest(page, 'update').windows;
+  w.end = page.now() + 16_000;
+  await page.advance(250);
+  const at = page.now();
+  await page.send('hfs:audibility', { at, hexes: [], both: [w.hex], plain: [w.hex] });
+  checkState(page, 'hold', 'Hold');
+  assert.equal(page.said().what, 'Checking flight data');
+  assert.equal(page.said().count, '0:20');
+  assert.equal(latest(page, 'status').until, at + 20_000);
+  // Once the quiet evidence expires all three rules predict the helicopter again.
+  await page.advance(2001);
+  assert.equal(latest(page, 'status').until, w.end);
+  assert.equal(page.said().what, 'until it is quiet');
+});
+
+test('a late or returning match restores Hold immediately, only until the original deadline', async (t) => {
+  let km = -4.8;
+  const page = await open(t, { saved: saved(), answer: () => sky([jet(km)]) });
+  const end = Math.ceil(latest(page, 'status').until);
+  km = -7;
+  await page.tick(8);
+  checkState(page, 'clear', 'Clear');
+  for (const at of [end + 5000, end + 19_999]) {
+    await page.advance(at - page.now());
+    await match(page, 'aaa111');
+    checkState(page, 'hold', 'Hold');
+    assert.equal(latest(page, 'status').until, end + 20_000);
+    if (at === end + 5000) await match(page, null, 'level');
+    else await page.advance(1);
+    checkState(page, 'clear', 'Clear');
+  }
+  await match(page, 'aaa111');
+  checkState(page, 'clear', 'Clear');
+});
+
+for (const reset of ['stop', 'mute', 'again', 'clip', 'set', 'environment']) {
+  test(`a listening reset ends a match immediately: ${reset}`, async (t) => {
+    let km = -4.8;
+    const page = await open(t, { saved: saved(), answer: () => sky([jet(km)]) });
+    const core = createCore({
+      load: () => null, save() {},
+      send: (name, detail) => page.doc.dispatchEvent(new CustomEvent(name, { detail })),
+    });
+    const feed = latest(page, 'update');
+    core.update(feed);
+    core.begin(reset === 'stop' ? 'demo' : 'mic', 16000);
+    await page.settle();
+    km = -7;
+    await page.tick(4);
+    await match(page, 'aaa111', 'envelope', reset === 'stop');
+    await page.tick(1);
+    assert.equal(page.said().what, 'Still hearing TST1');
+    if (reset === 'clip') core.hear(new Float32Array(4000), page.now(), true);
+    else if (reset === 'set') core.update({ ...feed, site: { ...feed.site, lat: 35 } });
+    else if (reset === 'environment') core.update({ ...feed, env: 'indoors' });
+    else if (reset === 'mute') core.mute(true);
+    else core[reset]();
+    checkState(page, 'clear', 'Clear');
+  });
+}
 
 for (const demo of [true, false]) {
   test(`a fading ${demo ? 'demo' : 'microphone'} match from the shorter pass keeps the check after flight confirmation`, async (t) => {
