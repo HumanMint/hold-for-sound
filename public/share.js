@@ -6,6 +6,7 @@
 // spectrogram and what can show in it included. Change it when share-core.js sends anything new.
 
 import { createShare } from './share-core.js?v=7';
+import { retryAfter } from './feed.js?v=3';
 
 const send = (name, detail) => document.dispatchEvent(new CustomEvent(name, { detail }));
 // The switch is remembered in this browser. A page loaded with it on starts a new session. A tab
@@ -52,7 +53,7 @@ async function post(text, off) {
   if (res.status === 403 || res.status === 404) return { full: true }; // the server keeps no log any more
   if (res.status === 400 || res.status === 413) return {}; // it will never take this batch: let it go
   // Refused for now: the same batch waits as long as the server says, since flight data shares its count.
-  const wait = Number(res.headers.get('retry-after'));
+  const wait = retryAfter(res.headers.get('retry-after')); // seconds or an HTTP date
   if (res.status === 429 && wait > 0) return { retry: wait };
   if (!res.ok) throw new Error(res.status);
   return res.json();
