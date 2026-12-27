@@ -146,7 +146,7 @@ async function listen(device) {
     tap.port.onmessage = ({ data }) => {
       if (mine !== run) return;
       const end = clock.stamp((data.frame / context.sampleRate) * 1000, Date.now());
-      hear(data.pcm, end, data.clipped, data.frame - data.pcm.length * every >= fromFrame);
+      hear(data.pcm, end, data.clipped, data.first >= fromFrame);
     };
     context.createMediaStreamSource(mic).connect(tap);
     const [track] = mic.getAudioTracks();
