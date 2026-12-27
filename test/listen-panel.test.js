@@ -29,6 +29,7 @@ async function listening(t) {
     AudioWorkletNode: class { port = port; },
     AudioContext: class {
       sampleRate = sampleRate;
+      get currentTime() { return (page.now() - start) / 1000; }
       state = 'running';
       audioWorklet = { addModule: async () => {} };
       createMediaStreamSource() { return { connect() {} }; }
@@ -114,3 +115,23 @@ for (const stalled of [false, true]) {
     }
   });
 }
+
+test('a sharing session gets a fresh detector while the listening panel keeps its match', async (t) => {
+  const { page, head, deliver } = await listening(t);
+  const reports = [];
+  page.doc.addEventListener('hfs:measurement', ({ detail }) => reports.push(detail));
+  const since = page.now();
+  await page.send('hfs:share', { id: 'active', since });
+  assert.equal(head(), 'Hearing TST1');
+  for (let i = 0; i < 3; i++) {
+    await page.tick(1);
+    deliver();
+  }
+  assert.ok(reports.length);
+  assert.ok(reports.every((d) => d.since === since && !d.status.ready && d.status.heard.length === 0));
+  await page.send('hfs:share', { id: null });
+  reports.length = 0;
+  await page.tick(1);
+  deliver();
+  assert.deepEqual(reports, []);
+});

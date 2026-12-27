@@ -32,6 +32,8 @@ const put = (el, text) => {
 
 let site = null; // { name, lat, lon, elevM, runways }: no `runways` while the server has no list of them, [] where there are none
 let windows = []; // predicted audible windows, start/end in epoch ms
+let predicted = []; // same settings, before any timing learned from sound
+let flight = null; // the flight-only confirmation and warning history for sharing
 let lastData = 0; // epoch ms the newest flight data describes: the last good poll, less the feed's own delay
 let every = 0; // seconds the server keeps this answer: 10 in public, a minute while the sky is quiet (cadence.js)
 let held = null; // the newest answer, and when it was asked for and came: polls run on it until the server has another (feed.js), and a changed setting is worked out from it
@@ -76,6 +78,7 @@ document.addEventListener('hfs:share', (e) => {
 //               is an estimate. An aircraft
 //               the feed has dropped can still be in `tracks` and `windows`, with no row in `aircraft`
 //               (lost.js has the rules). Nothing may show an estimate as a reported position.
+//               `flight` has the windows and taxi warnings before microphone timing, for sharing.
 //   hfs:status  when the banner changes or a hold continues in a new mic place. detail: { state, until, checking, early, unsure, notHeard }:
 //               `state` is 'hold', 'soon', 'clear', or '' when there is nothing to go on. It is the one
 //               status every part of the page shows. The rest is steady() in status.js as the banner
@@ -84,9 +87,8 @@ document.addEventListener('hfs:share', (e) => {
 //               `unsure` the hex of an aircraft lost while still due (null for none). Sent again when
 //               any of it changes. `notHeard` is the hex of a current helicopter downgraded by the
 //               microphone (null for none); the state remains heads up, and the map and timeline
-//               show no hold for it either. While a match alone keeps a Hold, each reading also
-//               carries local-only `match`: its time, whether it is demo sound, and the status
-//               without that match so sharing can exclude sound from before consent.
+//               show no hold for it either. `flight` is the independent forecast for sharing,
+//               before microphone timing, quiet evidence or matches. Its recent deadlines stay local.
 //   hfs:select  from anyone. detail: { hex } or { hex: null }. Everyone highlights that aircraft.
 //   hfs:tune    from listen.js. detail: { floor, trim, early, demo }: what the microphone has learned
 //               about this set and environment, with floor: null when that is nothing. `early: true`
@@ -100,7 +102,8 @@ document.addEventListener('hfs:share', (e) => {
 //               columns it made in it (read them, never change them), and the passes it filed, each
 //               with `lost: true` if it was not learned from because its track was an estimate. `demo`
 //               marks the demo sound, `stale` old flight data, and `rate` is the sample rate.
-//               share.js records it when the user has sharing on, and a hidden page that listens is not paused.
+//               For the page only. A hidden page that listens is not paused.
+//   hfs:measurement  from listen.js only while sharing, from a separate detector started at consent.
 //   hfs:timing  from listen.js. detail: { offsets, lag, demo }: how many seconds after (+) or before (-)
 //               its track an aircraft was heard to pass, measured from the curve of its tones (hear.js
 //               `curves`). `offsets` maps hex to that aircraft's own, and `lag` is what the last few
@@ -112,7 +115,7 @@ document.addEventListener('hfs:share', (e) => {
 //               unheard() before the background check, `hexes`: after it). Any rise restores the hold for that
 //               window. `reset` invalidates any named match on stop, mute, relearning, clipping or a move. Expires in
 //               2 s; no estimates, stale data or demo can downgrade a hold. Never saved or uploaded.
-//   hfs:share   from share.js. detail: { id, token }: the consented session being shared, or null. poll() below names it
+//   hfs:share   from share.js. detail: { id, token, since }: the consented session being shared, or null. poll() below names it
 //               in its request, so the server keeps the feed it serves beside that session's log.
 const send = (name, detail) => document.dispatchEvent(new CustomEvent(name, { detail }));
 
@@ -144,6 +147,7 @@ function endDemo() {
 function untune() {
   approach = matched = audibility = null;
   if (trusted) trusted.recent = trusted.warned = null;
+  if (flight) flight.recent = flight.warned = null;
   crewLevel = null;
   endDemo();
   if (manual != null) form.floor.value = manual;
@@ -388,6 +392,9 @@ function work() {
   // Every aircraft's whole path and which runway it is using, and the ones that will be heard. Both
   // include aircraft the feed has lost for as long as their last prediction still matters.
   const { tracks, windows: audible } = follow(known, data.ac, now, site, opts, age);
+  // Learned floor and trim remain settings, already shared in the tune record.
+  // Offsets, including any window carried over from a previous offset, belong only on screen.
+  predicted = widen(audible, now, {}, new Map());
   // Where the microphone has heard the feed run early or late, the window opens earlier or closes
   // later by as much, and a widened end stands once announced (widen.js).
   windows = widen(audible, now, timing, (widened[form.env.value] ??= new Map()));
@@ -400,12 +407,13 @@ function work() {
     }
   }
   // Only warn about taxiing aircraft we know are heading out: not ones that landed in the last 10 min.
-  taxiing = data.ac
-    .filter((ac) => sinceArriving(ac) > 600_000 && !windows.some((w) => w.hex === ac.hex))
+  const departures = data.ac
+    .filter((ac) => sinceArriving(ac) > 600_000 && !predicted.some((w) => w.hex === ac.hex))
     .map((ac) => ifDeparts(ac, site, opts(ac), inUse))
     .filter(Boolean);
+  taxiing = departures.filter((ac) => !windows.some((w) => w.hex === ac.hex));
   lastData = now - age * 1000;
-  sendUpdate({ at: now, dataAt: lastData, staleMs: staleAfter(every), site, env: form.env.value, floor: +form.floor.value, trim: tuned.trim, learned: tuned.floor, aircraft: data.ac, tracks, windows, taxiing, weather });
+  sendUpdate({ at: now, dataAt: lastData, staleMs: staleAfter(every), site, env: form.env.value, floor: +form.floor.value, trim: tuned.trim, learned: tuned.floor, aircraft: data.ac, tracks, windows, taxiing, weather, flight: { windows: predicted, taxiing: departures } });
   render();
 }
 // Once what is under way has finished: hfs:tune comes while an update is still going out to the rest of
@@ -424,12 +432,13 @@ function rework() {
 // Nothing known of the sky any more, as on a page just opened: the next answer starts afresh.
 function forget() {
   newest = ++turns; // whatever is still on its way was asked for before this
-  held = weather = trusted = matched = approach = null;
+  held = weather = trusted = matched = approach = flight = null;
   lastData = every = 0;
   listed.clear();
   holding = false;
   anew = true;
   windows = [];
+  predicted = [];
   taxiing = [];
   for (const map of [known, moves, arrivingAt, inUse, warned]) map.clear();
   widened = {};
@@ -661,13 +670,16 @@ function schedule(now, shown) {
   const consider = (time) => {
     if (time > now && time < at) at = time;
   };
-  for (const w of windows) {
+  for (const w of [...windows, ...predicted]) {
     consider(Math.floor(w.start - SOON_MS) + 1);
     consider(Math.ceil(w.start));
     consider(Math.ceil(w.end));
   }
   if (matched && (shown.match || shown.state === 'clear')) consider(Math.floor(matched.at + MIC_FRESH_MS) + 1);
   for (const expiry of shown.warned?.values() ?? []) consider(expiry);
+  for (const expiry of flight?.warned?.values() ?? []) consider(expiry);
+  if (flight?.settle) consider(Math.ceil(flight.settle));
+  if (flight?.until) consider(Math.ceil(flight.until));
   if (shown.settle) consider(Math.ceil(shown.settle));
   // Count whole seconds back from the target, so another redraw cannot round to zero before it.
   if (shown.until > now) {
@@ -697,6 +709,12 @@ function render() {
   }
   placeBar();
   const now = Date.now();
+  // A quiet microphone can release a helicopter on screen. It can never do that in a
+  // shared record, even indirectly through the history of checks after an earlier Hold.
+  const base = steady(status(predicted, now, lastData, staleAfter(every)), now, flight, lastData);
+  const forecast = caution(base, now, flight, []);
+  if (forecast.state) flight = forecast;
+  else if (flight) flight.warned = null;
   const audible = notHeard(windows, audibility, now);
   // Clipping and the background check can each delay the first sign of quiet. Neither may
   // skip the wait for confirmation that would have started without it.
@@ -720,7 +738,10 @@ function render() {
   const { until, checking, early } = timer;
   const { state, next, unsure, notHeard: quiet } = shown;
   const said = summary(shown, timer);
-  if (shown.match) said.match = { at: matched.at, demo: matched.demo, otherwise: summary(shown.withoutMatch) };
+  said.flight = summary(forecast);
+  if (forecast.state && forecast.state !== 'hold') {
+    said.flight.deadlines = Array.from(forecast.recent, ([hex, m]) => [hex, m.until]);
+  }
   if (JSON.stringify(said) !== told) {
     told = JSON.stringify(said);
     send('hfs:status', said);

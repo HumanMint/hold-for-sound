@@ -410,6 +410,16 @@ for (const demo of [false, true]) {
     await page.advance(1);
     await match(page, 'aaa111', 'envelope', demo);
     await share.flush();
+    assert.deepEqual(events.filter((e) => e.k === 'status'), [], 'elapsed time cannot qualify the panel’s match');
+    const reading = { demo, rate: 16000, columns: [], observations: [], status: {
+      at: page.now(), ready: true, signal: true, expected: [], heard: [{ hex: 'aaa111', how: 'envelope' }],
+    } };
+    share.heard(reading);
+    share.heard({ ...reading, since: since - 1 });
+    await share.flush();
+    assert.deepEqual(events.filter((e) => e.k === 'status'), [], 'missing or old session');
+    share.heard({ ...reading, since });
+    await share.flush();
     assert.deepEqual(events.filter((e) => e.k === 'status'), demo ? [] : [{ k: 'status', at: since + 30_000, state: 'hold', until: since + 35_000, checking: true }]);
     share.stop();
     events.length = 0;
@@ -422,6 +432,29 @@ for (const demo of [false, true]) {
     assert.deepEqual(events.filter((e) => e.k === 'status'), [{ k: 'status', at: since + 30_500, state: 'clear', until: null }]);
   });
 }
+
+test('a shared match expires on its own clock even when the panel never matched', async (t) => {
+  let km = 0;
+  const page = await open(t, { saved: saved(), answer: () => sky([jet(km)]) });
+  const { share, events } = sharing(page);
+  const since = page.now();
+  share.start();
+  await page.tick(10);
+  km = -7;
+  await page.tick(20);
+  await share.flush();
+  events.length = 0;
+  share.heard({ since, rate: 16000, columns: [], observations: [], status: {
+    at: page.now(), ready: true, signal: true, expected: [], heard: [{ hex: 'aaa111', how: 'doppler' }],
+  } });
+  checkState(page, 'clear', 'Clear');
+  await page.advance(2001);
+  await share.flush();
+  assert.deepEqual(events.filter((e) => e.k === 'status'), [
+    { k: 'status', at: since + 30_000, state: 'hold', until: since + 35_000, checking: true },
+    { k: 'status', at: since + 32_001, state: 'clear', until: null },
+  ]);
+});
 
 test('a private match cannot mark its own end when the mic place changes', async (t) => {
   let km = -4.8;
