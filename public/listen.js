@@ -197,12 +197,12 @@ let ui = null; // its elements, once there is an address
 
 function build() {
   box.innerHTML = `
-    <h2>Timeline <span class="tag">Demo</span></h2>
+    <h2>Timeline</h2>
     <div class="say" role="status"><p class="head"></p><p class="body"></p></div>
     <div class="chart"><canvas role="img" aria-label="Timeline. Before now: what the microphone heard. After now: when each aircraft is predicted to be audible, and how loud. The list of aircraft gives the same as text."></canvas></div>
     <ul class="key">
       <li class="mic"><i class="k-heard"></i>${pitchKey}</li>
-      <li class="mic"><i class="k-level"></i><span class="k-heard-as"></span></li>
+      <li class="mic"><i class="k-level"></i>Heard loudness<span class="k-heard-as">, over background</span></li>
       <li><i class="k-pred"></i>Predicted loudness</li>
       <li><i class="k-hold"></i>Hold</li>
       <li class="mic"><i class="k-pitch"></i>Predicted pitch</li>
@@ -210,20 +210,22 @@ function build() {
     </ul>
     <details class="tried"><summary>Readings</summary><ul></ul></details>
     <p class="about"></p>
-    <div class="learned">
-      <p class="last"></p>
-      <p class="tuning"></p>
-      <p class="forget">
-        <button type="button" class="ask quiet">Forget what was learned here</button>
-        <span class="confirm" hidden>Forget it?
-          <button type="button" class="yes quiet">Forget</button> <button type="button" class="no quiet">Keep</button></span>
-      </p>
-    </div>
     <div class="controls">
       <button type="button" class="go"></button>
       <label class="input" hidden>Input <select></select></label>
       <button type="button" class="again quiet">Learn the background again</button>
       <button type="button" class="demo quiet"></button>
+    </div>
+    <div class="learned">
+      <div class="report">
+        <p class="tuning"></p>
+        <p class="last"></p>
+      </div>
+      <p class="forget">
+        <button type="button" class="ask quiet">Forget what was learned here</button>
+        <span class="confirm" hidden>Forget it?
+          <button type="button" class="yes quiet">Forget</button> <button type="button" class="no quiet">Keep</button></span>
+      </p>
     </div>`;
   const $ = (selector) => box.querySelector(selector);
   ui = { say: $('.say'), head: $('.head'), body: $('.body'), chart: $('.chart'), canvas: $('canvas'), learned: $('.learned'), last: $('.last'), tuning: $('.tuning'), forget: $('.forget'), ask: $('.ask'), confirm: $('.confirm'), about: $('.about'), go: $('.go'), input: $('.input'), select: $('select'), again: $('.again'), demo: $('.demo'), heardAs: $('.k-heard-as'), tried: $('.tried'), readings: $('.tried ul') };
@@ -270,7 +272,7 @@ function show() {
   if (!ui) return;
   const { source, feed } = core;
   const status = core.ear?.status();
-  const [head, body] = problem ? PROBLEMS[problem] : source ? say({ status, name, stale: core.stale() }) : ['', ''];
+  const [head, body] = problem ? PROBLEMS[problem] : source ? say({ status, name, stale: core.stale(), demo: source === 'demo' }) : ['', ''];
   put(ui.head, head);
   put(ui.body, body);
   ui.say.hidden = !head;
@@ -282,7 +284,7 @@ function show() {
   ui.again.hidden = source !== 'mic';
   ui.demo.hidden = source === 'mic';
   // Until a floor is learned, what the microphone measures cannot be placed against the warning level.
-  put(ui.heardAs, feed.learned == null ? 'Heard loudness, over background' : 'Heard loudness');
+  ui.heardAs.style.visibility = feed.learned == null ? '' : 'hidden';
   // The microphone still measures levels when there are no fresh tracks to try.
   const lines = source ? levelLines(problem ? null : status) : [];
   if (source && !problem && !core.stale()) lines.push(...triedLines(status, name));
