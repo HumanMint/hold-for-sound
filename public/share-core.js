@@ -9,7 +9,8 @@
 // is not an audio recording, but loud sounds near the microphone, speech among them, do show in
 // it, and the page says so beside its switch. Nothing finer may be added.
 //
-//   const share = createShare({ post, announce, changed, trimmed, clock, storage, locks })
+//   const share = createShare({ post, announce, changed, trimmed, clock, mono, storage, locks })
+//       mono            a clock that is never set: how long the server's wait has run
 //       locks           Web Locks for one tab to capture unexplained noise
 //       storage         local storage for the last hour of unexplained noise times only
 //       post(text, signal)   sends one batch. A promise of the server's answer: { full: true } when
@@ -164,7 +165,7 @@ const newId = () => [...crypto.getRandomValues(new Uint8Array(8))].map((byte) =>
 
 // `room` is the most characters in one batch and `max` the most kept waiting while the network is
 // down: at a busy airport about 20 minutes of them, 4 MB.
-export function createShare({ post, storage, locks, announce = () => {}, changed = () => {}, trimmed = () => {}, clock = Date.now, id = newId, room = 30_000, max = 4_000_000 }) {
+export function createShare({ post, storage, locks, announce = () => {}, changed = () => {}, trimmed = () => {}, clock = Date.now, mono = () => performance.now(), id = newId, room = 30_000, max = 4_000_000 }) {
   let session = null; // while sharing: { id, since, n, pending, sending, off }: `since` when it began, `pending` and
   // `sending` a batch not yet through and the sending of it, `off` what cancels that
   let queue = []; // records waiting to be sent, as { text, keep }
@@ -358,23 +359,31 @@ export function createShare({ post, storage, locks, announce = () => {}, changed
 
   // The next batch: records from the front of the line, as many as there is room for (always one).
   // With none of those left, one chunk of spectrogram.
-  function pack(s) {
-    const batch = queue.length ? [] : [bulk.shift()];
+  function pack(s, turn = false) {
+    const batch = queue.length && !(turn && bulk.length) ? [] : [bulk.shift()];
     for (let size = 0; queue.length && (!batch.length || size + queue[0].text.length <= room); size += batch.at(-1).length) batch.push(queue.shift().text);
     waiting -= batch.reduce((sum, text) => sum + text.length, 0);
     return `{"id":"${s.id}","n":${s.n++},"sent":${clock()},"events":[${batch.join(',')}]}`;
   }
 
+  // After the server refused a batch for now, each flush sends at most RECOVER posts, the last of them
+  // spectrogram if any waits, until nothing is left: a backlog all at once would take the requests a
+  // minute the flight data shares with it.
+  const RECOVER = 3;
   async function send(s) {
     try {
-      while (session === s && (s.pending ??= queue.length || bulk.length ? pack(s) : null)) {
+      for (let n = 1; session === s; n++) {
+        const last = s.recovering && n >= RECOVER;
+        if (!(s.pending ??= queue.length || bulk.length ? pack(s, last) : null)) break;
         const answer = await post(s.pending, s.off.signal);
         if (session !== s) return; // switched off while it was on its way
         if (answer?.full) return end(true);
         // Refused for now: nothing more is sent, by any flush, until the server's wait is over.
-        if (answer?.retry > 0) return void (s.retryAt = clock() + answer.retry * 1000);
+        if (answer?.retry > 0) return void Object.assign(s, { retryAt: mono() + answer.retry * 1000, recovering: true });
         s.pending = null;
+        if (!queue.length && !bulk.length) s.recovering = false;
         if (answer?.spec === false && s.spec) unspec();
+        if (last) break;
       }
     } catch {
       // Not through: said nowhere, and tried again at the next flush.
@@ -476,15 +485,15 @@ export function createShare({ post, storage, locks, announce = () => {}, changed
     // again while it is sending, it gives the same promise: there is never a second line to the server.
     // shortcut: when the page is closed only the batch it sends at that moment arrives: everything
     // waiting but the spectrogram (its last 20 s at most are lost). If a batch was already on its way
-    // just then, what was recorded since it was made is lost too. Send those with requests of their
-    // own if that ever matters.
+    // just then, what was recorded since it was made is lost too, and while the server's wait after a
+    // refusal is on nothing is sent at all. Send those with requests of their own if that ever matters.
     // shortcut: the spectrogram goes as base64 in JSON like everything else, a third more to upload
     // than its bytes (12 MB an hour at most, not 9). Post the bytes themselves if mobile data matters.
     flush() {
       const s = session;
       if (!s) return Promise.resolve();
       cut(); // what there is of the spectrogram goes now, not when its 10 s are full
-      if (!s.sending && !(clock() < s.retryAt) && (s.pending || queue.length || bulk.length)) s.sending = send(s).finally(() => (s.sending = null));
+      if (!s.sending && !(mono() < s.retryAt) && (s.pending || queue.length || bulk.length)) s.sending = send(s).finally(() => (s.sending = null));
       return s.sending ?? Promise.resolve();
     },
   };
