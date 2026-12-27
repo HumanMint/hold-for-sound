@@ -402,12 +402,18 @@ const or = list('disjunction');
 // reports plain noise, because noise that follows a match may be something else.
 // The words only change when the facts do. A headline is short enough for one line on a
 // phone, and what follows it for two: listen.css gives them that room and no more.
-export function say({ status, name, stale }) {
+export function say({ status, name, stale, demo = false }) {
+  const [head, body] = detection(status, name, stale, demo);
+  return [demo ? `Demo · ${head}` : head, body];
+}
+
+function detection(status, name, stale, demo) {
   if (status.clipping) return ['Input clipping', 'Lower the input level.'];
   if (status.signal === false) return ['No microphone signal', 'Check it is not muted and the right input is chosen.'];
-  if (!status.ready) return ['Learning the background', 'About 20 seconds.'];
+  if (!status.ready) return [demo ? 'Learning' : 'Learning the background', 'About 20 seconds.'];
   const { heard } = status;
-  if (!heard.length) return ['Quiet', ''];
+  // Even during a predicted pass the detector can find nothing to match.
+  if (!heard.length) return ['No match', ''];
   if (stale) return ['Noise', 'No flight data to match it to.'];
   const tones = heard.filter((h) => h.how === 'doppler');
   if (tones.length) return [`Hearing ${and(tones.map((h) => name(h.hex)))}`, 'Matched by pitch.'];
@@ -436,15 +442,16 @@ export function explain(t, { floor }) {
   // Aircraft the page expected and the microphone did not hear never move the level: a covered or
   // muted microphone looks exactly the same. They are only counted, and what to do is the user's call.
   const missed = t.unheard ? ` ${t.unheard} expected aircraft not heard: check the microphone, or raise the level.` : '';
-  if (t.floor == null) return `Learning: ${t.heard} of 4 aircraft heard.${missed}`;
+  const progress = `Passes used for tuning: ${t.heard} of 4.`;
+  if (t.floor == null) return progress + missed;
   const level = Math.round(t.floor);
   const set = Math.min(65, Math.max(15, level)); // the slider's range
   // The one place the learned level is given, so the one place it is called an estimate. Under 4
   // heard it has only been lowered (tune.js).
   let out =
     t.heard < 4
-      ? `Learning: ${t.heard} of 4 aircraft heard. Level lowered to ${level} dBA (estimate).`
-      : `Learned from ${t.heard} aircraft: warning level ${level} dBA (estimate), ${t.settled ? 'settled' : `settling ±${Math.max(1, Math.round(t.error))} dB`}.`;
+      ? `${progress} Level lowered to ${level} dBA (estimate).`
+      : `Learned from ${t.heard} passes: warning level ${level} dBA (estimate), ${t.settled ? 'settled' : `settling ±${Math.max(1, Math.round(t.error))} dB`}.`;
   if (set !== level) out += ` Slider stops at ${set}.`;
   if (floor != null && floor !== set) out += ` You moved it to ${floor}.`;
   const trims = Object.entries(t.trim).map(([category, dB]) => `${CLASS_NAME[category] ?? category} ${Math.abs(dB)} dB ${dB > 0 ? 'louder' : 'quieter'} than predicted`);

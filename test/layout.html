@@ -107,12 +107,45 @@ frame.onload = async () => {
       check(button.scrollHeight <= button.clientHeight + 1, 'Mark too short for its words');
     }
   }
+  // A recap arriving under a finger aimed at Stop must never put Listen there.
+  root.style.zoom = 1;
+  for (const width of [320, 358, 360, 390, 394, 430]) for (const size of [16, 24, 32]) for (const open of [false, true]) {
+    frame.width = width;
+    root.style.fontSize = size + 'px';
+    find('.tried').open = open;
+    find('.tried ul').textContent = 'Input';
+    find('.head').textContent = 'Demo · No match';
+    find('.last').textContent = '';
+    find('.tuning').textContent = 'Demo only. Passes used for tuning: 0 of 4.';
+    const parts = ['.chart', '.key', '.tried', '.about', '.go', '.demo', '.learned', '.tuning', '#log'];
+    const top = parts.map((s) => rect(s).top);
+    const checkPanel = () => {
+      for (const [i, s] of parts.entries()) check(rect(s).top === top[i], s + ' moved at ' + width + 'px, text ' + size);
+      check(find('#listen').scrollWidth <= find('#listen').clientWidth, 'Timeline wider than the page');
+    };
+    find('.last').textContent = 'Last: UAL12 heard by loudness, not used for tuning.';
+    checkPanel();
+    check(rect('.demo').bottom <= rect('.learned').top, 'The recap must follow the buttons');
+    find('.head').textContent = 'Demo · Hearing UAL12 and N123AB';
+    find('.tried ul').textContent = 'Predicted pitch and loudness '.repeat(15);
+    find('.last').textContent = 'Last: UAL12 predicted, not heard.';
+    find('.tuning').textContent = 'Learned from 4 passes: warning level 39 dBA (estimate), settling ±1 dB.';
+    checkPanel();
+    // The first saved pass makes Forget available while the microphone is running.
+    find('#listen').dataset.source = 'mic';
+    const log = rect('#log').top;
+    find('.forget').hidden = false;
+    check(rect('#log').top === log, 'Forget moved the log');
+    find('.forget').hidden = true;
+    find('#listen').dataset.source = 'demo';
+  }
   result.textContent = 'Passed';
 };
 frame.srcdoc = `<!doctype html><html data-started>
 <link rel="stylesheet" href="../public/theme.css">
 <link rel="stylesheet" href="../public/page.css">
 <link rel="stylesheet" href="../public/share.css">
+<link rel="stylesheet" href="../public/listen.css">
 <body>
 <header>
   <h1>Hold for Sound</h1>
@@ -132,6 +165,17 @@ frame.srcdoc = `<!doctype html><html data-started>
     <button><span class="when">0:58</span><span class="lasts">for 0:24</span><span class="who">UAL1169</span><span class="heard"><span class="level"><span class="meter"></span> faint</span><span class="sure">confidence</span></span></button>
     <dl class="facts"><div><dt>Vertical rate</dt><dd>Descending</dd></div></dl>
   </li></ol></section>
+  <section id="listen" data-source="demo">
+    <h2>Timeline</h2><div class="say"><p class="head"></p></div>
+    <div class="chart"></div><ul class="key"><li>Predicted loudness</li></ul>
+    <details class="tried"><summary>Readings</summary><ul></ul></details>
+    <p class="about">Audio is not recorded or sent.</p>
+    <div class="controls"><button class="go">Listen with the microphone</button><button class="demo">Stop the demo</button></div>
+    <div class="learned">
+      <div class="report"><p class="tuning"></p><p class="last"></p></div>
+      <p class="forget" hidden><button>Forget what was learned here</button></p>
+    </div>
+  </section>
   <ul id="log"><li><time>12:34:56</time><span>UAL1169</span></li></ul>
 </main>
 <script src="../public/boot.js"><\/script>`;
