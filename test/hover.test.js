@@ -153,3 +153,31 @@ if (process.env.HFS_COMPARE) test('the banner never warns less on the same input
   assert.equal(dips, 0);
   assert.ok(stronger > 0);
 });
+
+test('a helicopter stays on Hold through a clipped partial block and a 64 ms input gap', async (t) => {
+  const { page, core } = await listen(t, () => [rotor]);
+  const start = page.now();
+  let Tap;
+  const deliver = (b) => core.hear(b.pcm, start + b.frame / 16, b.clipped, false, b.channel);
+  Object.assign(globalThis, {
+    AudioWorkletProcessor: class { port = { postMessage: deliver }; },
+    registerProcessor: (_, processor) => { Tap = processor; },
+    sampleRate: RATE, currentFrame: 0,
+  });
+  t.after(() => {
+    for (const key of ['AudioWorkletProcessor', 'registerProcessor', 'sampleRate', 'currentFrame']) delete globalThis[key];
+  });
+  await import('../public/listen-worklet.js?hover');
+  const tap = new Tap({ processorOptions: { every: 1 } });
+  const room = createSynth({ sampleRate: RATE, background: 40, seed: 66 }).render([], start, start, 62);
+  room.fill(1, 28_032 * 16 + 60, 28_032 * 16 + 62);
+  for (let ms = 0; ms < 61_000; ms += 8) {
+    globalThis.currentFrame = ms * 16;
+    await page.advance(8);
+    tap.process([ms >= 28_040 && ms < 28_104 ? [] : [room.subarray(ms * 16, ms * 16 + 128)]]);
+    if (page.said().word !== 'Hold') break;
+  }
+  assert.equal(page.now() - start, 60_264);
+  assert.equal(page.said().word, 'Heads up');
+  assert.equal(page.events.findLast(([name]) => name === 'status')[1].notHeard, rotor.hex);
+});

@@ -45,8 +45,9 @@ test('a gap discards the partial block, downsampling sum and clip history', asyn
       const fresh = new Float32Array(rate / 10).fill(0.25);
       fresh[0] = 1;
       tap.process([[fresh]]);
-      assert.equal(blocks.length, 1);
-      const [b] = blocks;
+      assert.deepEqual(blocks.map((b) => b.channel), ['display', 'share']);
+      const [local, b] = blocks;
+      assert.equal(local.clipped, true);
       assert.equal(b.frame, rate * 1.5);
       assert.equal(b.first, rate * 1.4);
       assert.equal(b.clipped, false);

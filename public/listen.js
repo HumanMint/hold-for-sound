@@ -74,8 +74,8 @@ const cols = { at: new Float64Array(COLS), shade: new Uint8Array(COLS * BINS), n
 let behind = false; // columns arrived while the page was hidden, and are not on the tape yet
 
 // A stretch of audio from either source, with the wall-clock time of its last sample.
-function hear(pcm, end, clipped, afterSwitch) {
-  for (const col of core.hear(pcm, end, clipped, afterSwitch)) {
+function hear(pcm, end, clipped, afterSwitch, channel) {
+  for (const col of core.hear(pcm, end, clipped, afterSwitch, channel)) {
     const i = cols.n++ % COLS;
     cols.at[i] = col.at;
     const q = cols.shade.subarray(i * BINS, (i + 1) * BINS);
@@ -143,10 +143,15 @@ async function listen(device) {
     begin('mic', context.sampleRate / every);
     // One channel in whatever the input has, and no output: nothing reaches the speakers.
     const tap = new AudioWorkletNode(context, 'hfs-tap', { numberOfOutputs: 0, channelCount: 1, channelCountMode: 'explicit', processorOptions: { every } });
+    const sharedClock = createClock();
     tap.port.onmessage = ({ data }) => {
       if (mine !== run) return;
-      const end = clock.stamp((data.frame / context.sampleRate) * 1000, Date.now());
-      hear(data.pcm, end, data.clipped, data.first >= fromFrame);
+      const time = data.frame / context.sampleRate * 1000;
+      const now = Date.now();
+      // After a gap two blocks can arrive out of frame order. Each clock follows its own stream.
+      const end = data.channel === 'share' ? sharedClock.stamp(time, now) : clock.stamp(time, now);
+      if (data.channel === 'both') sharedClock.stamp(time, now);
+      hear(data.pcm, end, data.clipped, data.first >= fromFrame, data.channel);
     };
     context.createMediaStreamSource(mic).connect(tap);
     const [track] = mic.getAudioTracks();
@@ -156,7 +161,10 @@ async function listen(device) {
     core.mute(track.muted);
     context.onstatechange = () => {
       if (mine !== run) return;
-      if (context.state === 'running') clock.reset();
+      if (context.state === 'running') {
+        clock.reset();
+        sharedClock.reset();
+      }
       problem = context.state === 'running' ? '' : 'suspended';
       show();
     };

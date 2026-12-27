@@ -54,9 +54,9 @@ async function listening(t) {
     if (s === 0) await part('.go').onclick();
     const pcm = voice.render(tracks, page.now(), page.now(), 1);
     await page.tick(1);
-    const deliver = (early = 0) => {
+    const deliver = (early = 0, channel = 'both') => {
       const frame = (page.now() - start) * sampleRate / 1000;
-      port.onmessage({ data: { pcm, frame, first: frame - pcm.length - early } });
+      port.onmessage({ data: { pcm, frame, first: frame - pcm.length - early, channel } });
     };
     deliver();
     if (head() === 'Hearing TST1') return { page, track, head, reading, readings, deliver, poll: (age) => update(tracks, age) };
@@ -153,4 +153,26 @@ test('a late block with a first frame before the switch never enters a shared me
   }
   assert.ok(reports.length);
   assert.ok(reports[0].columns[0].at >= since + 1125);
+});
+
+test('separate blocks after a gap reach only their own detector', async (t) => {
+  const { page, deliver } = await listening(t);
+  const local = [];
+  const shared = [];
+  page.doc.addEventListener('hfs:heard', (e) => local.push(e.detail));
+  page.doc.addEventListener('hfs:measurement', (e) => shared.push(e.detail));
+  await page.send('hfs:share', { id: 'active', since: page.now() });
+  for (let i = 0; i < 3; i++) {
+    await page.tick(1);
+    deliver(0, 'display');
+  }
+  assert.ok(local.length);
+  assert.equal(shared.length, 0);
+  local.length = 0;
+  for (let i = 0; i < 3; i++) {
+    await page.tick(1);
+    deliver(0, 'share');
+  }
+  assert.ok(shared.length);
+  assert.equal(local.length, 0);
 });

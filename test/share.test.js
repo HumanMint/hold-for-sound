@@ -933,3 +933,72 @@ test('rounding cannot move a column inside the mark window or bridge two marks',
   await r.share.flush();
   assert.deepEqual(r.columns().map((c) => c.at - START), [130_125, 219_875]);
 });
+
+test('a second mark keeps delayed columns from the first without sharing the gap', async () => {
+  const r = rig();
+  r.share.start();
+  hear(r, 1, 39);
+  r.now = START + 40_000;
+  r.share.mark(true);
+  hear(r, 40, 98);
+  r.now = START + 131_000;
+  r.share.mark(false);
+  for (let s = 99; s <= 191; s++) {
+    r.now = Math.max(r.now, START + s * 1000);
+    r.heard(second(s));
+  }
+  await r.share.flush();
+  sound(r);
+  assert.deepEqual(stretches(r), [[10, 10, 100, 721], [101, 101, 191, 721]]);
+});
+
+test('a reload retains the last hour of unexplained noise times only', async () => {
+  const saved = new Map();
+  const storage = { getItem: (key) => saved.get(key) ?? null, setItem: (key, value) => saved.set(key, value) };
+  const run = async (start, seconds) => {
+    const r = rig({ storage });
+    r.now = START + start * 1000;
+    r.share.start();
+    for (let s = 1; s <= seconds; s += 550) {
+      hear(r, start + s, start + Math.min(seconds, s + 549), () => ({ noise: true }));
+      await r.share.flush();
+    }
+    return r.columns().length;
+  };
+  assert.equal(await run(0, 1650), 7200);
+  assert.equal(await run(1655, 1650), 0);
+  assert.equal(await run(4501, 30), 240);
+  assert.equal(saved.size, 1);
+  const times = JSON.parse([...saved.values()][0]);
+  assert.equal(times.length, 240);
+  assert.ok(times.every((at) => Number.isInteger(at) && at > START + 4501_000 && at <= START + 4531_000));
+});
+
+test('unreadable or unwritable allowance suppresses noise alone, leaving marks and aircraft intact', async () => {
+  for (const storage of [
+    { getItem() { throw Error(); } },
+    { getItem: () => 'broken' },
+    { getItem: () => null, setItem() { throw Error(); } },
+  ]) {
+    const r = rig({ storage });
+    r.share.start();
+    hear(r, 1, 80, () => ({ noise: true }));
+    await r.share.flush();
+    assert.equal(r.columns().length, 0);
+    r.share.mark(true);
+    hear(r, 81, 250, (s) => s === 200 ? expecting : {});
+    await r.share.flush();
+    assert.deepEqual(stretches(r), [[50.125, 50.125, 140, 720], [170, 170, 230, 481]]);
+  }
+});
+
+test('a quiet spell cannot free the hourly allowance early for buffered noise', async () => {
+  let saved = JSON.stringify(Array.from({ length: 7200 }, (_, i) => START + (i + 1) * 125));
+  const r = rig({ storage: { getItem: () => saved, setItem: (_, value) => { saved = value; } } });
+  r.now = START + 3570_000;
+  r.share.start();
+  hear(r, 3571, 3605);
+  hear(r, 3606, 3625, () => ({ noise: true }));
+  await r.share.flush();
+  assert.deepEqual(stretches(r), [[3600.125, 3600.125, 3625, 200]]);
+});
