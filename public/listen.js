@@ -273,7 +273,7 @@ function build() {
 let readingAlarm;
 function reading(now) {
   clearTimeout(readingAlarm);
-  const status = core.ear?.status();
+  const status = core.reading;
   if (core.source !== 'mic' || status.at == null || !status.signal) return status;
   if (now < status.at || now - status.at > MIC_FRESH_MS) return { signal: false };
   readingAlarm = setTimeout(show, Math.floor(status.at + MIC_FRESH_MS) + 1 - now);
