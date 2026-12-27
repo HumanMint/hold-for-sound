@@ -108,7 +108,6 @@ export function createCore({ load, save, send, clock = Date.now, changed = () =>
   let seenAt = null; // `at` of the last engine status dealt with
   let wholeAt = null; // and of the whole sound's: a reading from before old flight data never counts again after it
   let clipping = false;
-  const since = []; // the spectrogram columns not yet given to report(): it gets a second of them at a time
   let last = null; // the last pass worth a sentence
   const guessed = new Map(); // hex -> [[from, to], ...]: the stretches in which its track was an estimate (`lost`). The last `to` is Infinity until it is reported again
   let fitted = []; // the newest fit of each curve heard lately, to draw
@@ -150,7 +149,6 @@ export function createCore({ load, save, send, clock = Date.now, changed = () =>
     tones.clear();
     seenAt = wholeAt = null;
     clipping = false;
-    since.length = 0;
   }
   // And nothing heard before, either.
   function afresh() {
@@ -194,7 +192,6 @@ export function createCore({ load, save, send, clock = Date.now, changed = () =>
     if (sharing.ear) sharing.submit({ since: sharing.since, reset: true });
     sharing.ear = source === 'mic' ? createEar({ sampleRate: rate, sharing: true }) : null;
     sharing.ear?.mute(muted);
-    sharing.columns = [];
     sharing.at = null;
     sharing.clipping = false;
     sharing.first = true;
@@ -207,22 +204,19 @@ export function createCore({ load, save, send, clock = Date.now, changed = () =>
     // Drop a block straddling consent. The worklet's clip flag looks back one millisecond
     // across blocks: when it can reach before consent, check the samples here instead.
     if (!(start >= m.since)) return;
-    const columns = m.ear.push(pcm, end, m.first || start < m.since + 1 ? undefined : clipped);
+    m.ear.push(pcm, end, m.first || start < m.since + 1 ? undefined : clipped);
     m.first = false;
     const status = m.ear.status();
     if (status.clipping && !m.clipping) {
-      m.columns.length = 0;
       m.submit({ since: m.since, reset: true });
     }
     m.clipping = !!status.clipping;
-    m.columns.push(...columns);
     if (status.at == null || status.at === m.at) return;
     m.at = status.at;
-    const second = m.columns.splice(0, m.columns.findLastIndex((col) => col.at <= m.at) + 1);
     const observations = m.ear.observations().map((o) => ({
       ...o, stale: old || gap(o) || undefined, lost: guess(o) || undefined,
     }));
-    m.submit({ since: m.since, rate, status, columns: second, observations, stale: old });
+    m.submit({ since: m.since, rate, status, columns: m.ear.second(), observations, stale: old });
   }
   // Whether a curve's tones were heard while the flight data was old or its aircraft's track was an
   // estimate: then the track it was measured against was not the feed's.
@@ -351,9 +345,6 @@ export function createCore({ load, save, send, clock = Date.now, changed = () =>
         if (clipping) tell(null, true);
         changed();
       }
-      // A fresh quarter-second window after each clip, even if the warning is still showing.
-      if (s.clipping && columns[0]?.at - since.at(-1)?.at >= 250) since.length = 0;
-      since.push(...columns);
       if (s.at == null || s.at === seenAt) return columns;
       seenAt = s.at;
       if (!old) waiting = false;
@@ -377,9 +368,7 @@ export function createCore({ load, save, send, clock = Date.now, changed = () =>
       const fresh = ear.observations().map((o) => (old || gap(o) ? { ...o, stale: true } : o));
       // On old flight data the engine has no tracks: whatever it files is not a pass, and nor is one across a gap.
       if (fresh.some((o) => !o.stale)) learn(fresh.filter((o) => !o.stale));
-      // The columns up to the status's own moment: audio comes in pieces that need not end on the second.
-      const second = since.splice(0, since.findLastIndex((col) => col.at <= s.at) + 1);
-      report({ demo: source === 'demo', rate, status: s, columns: second, observations: fresh.map((o) => (guess(o) ? { ...o, lost: true } : o)), stale: old });
+      report({ demo: source === 'demo', rate, status: s, columns: ear.second(), observations: fresh.map((o) => (guess(o) ? { ...o, lost: true } : o)), stale: old });
       changed();
       return columns;
     },
@@ -397,7 +386,6 @@ export function createCore({ load, save, send, clock = Date.now, changed = () =>
       ear.forget();
       if (sharing?.ear) {
         sharing.ear.forget();
-        sharing.columns.length = 0;
         sharing.submit({ since: sharing.since, reset: true });
       }
       changed();
@@ -408,7 +396,6 @@ export function createCore({ load, save, send, clock = Date.now, changed = () =>
       ear.mute((muted = on));
       if (sharing?.ear) {
         sharing.ear.mute(on);
-        sharing.columns.length = 0;
         sharing.submit({ since: sharing.since, reset: true });
       }
       clearQuiet(); // Its reset can redraw the panel before this call returns.

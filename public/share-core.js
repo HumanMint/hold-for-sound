@@ -190,11 +190,12 @@ export function createShare({ post, announce = () => {}, changed = () => {}, tri
   // noise that no aircraft explains as NOISE_MS says. Wanted columns are sent 10 s at a time.
   // Stretches that touch or overlap are one: a column is never sent twice, and one that follows the
   // last column sent carries on that column's stretch.
-  let ring = []; // { at, bytes }, the newest last
-  let until = 0; // columns up to this moment are wanted
-  let noiseUntil = 0; // and up to this one, for unexplained noise, while the hour's allowance lasts
+  let ring = []; // { at, measured, bytes }, the newest last
+  let wanted = null; // latest stretch around aircraft and marks
+  let noiseWanted = null; // around unexplained noise, while the hour's allowance lasts
   let noiseFrom = null; // when the unexplained noise going on now began
-  let spent = []; // `at` of each column sent in the last hour for unexplained noise alone
+  // The allowance belongs to the page, across sharing sessions. Keep only times.
+  const spent = []; // `at` of each column sent in the last hour for unexplained noise alone
   let sentTo = 0; // `at` of the last column put in a record
   let stretch = 0; // when the stretch it belongs to began
   let chunk = []; // the columns of the record being filled
@@ -219,19 +220,27 @@ export function createShare({ post, announce = () => {}, changed = () => {}, tri
     spent.push(col.at);
     return true;
   }
+  // Both the measurement and the whole millisecond recorded for it must fit.
+  const inside = (range, col) => range && Math.min(col.at, col.measured) >= range.from && Math.max(col.at, col.measured) <= range.to;
   function want(from, to, noise = false) {
     if (!session.spec) return;
-    if (noise) noiseUntil = Math.max(noiseUntil, to);
-    else until = Math.max(until, to);
-    // A column remembered but not sent was not wanted for anything else.
-    for (const col of ring) if (col.at >= from && col.at > sentTo && (!noise || spend(col))) take(col);
+    // A delayed reading may bring columns from before this stretch. Only overlapping
+    // windows may run together, otherwise the gap between them is private.
+    const last = noise ? noiseWanted : wanted;
+    const range = last && from <= last.to && to >= last.from
+      ? { from: Math.min(from, last.from), to: Math.max(to, last.to) }
+      : { from, to };
+    if (noise) noiseWanted = range;
+    else wanted = range;
+    for (const col of ring) if (col.at > sentTo && inside(range, col) && (!noise || spend(col))) take(col);
   }
   function column({ at, db }) {
     if (!session.spec) return;
-    const col = { at: Math.round(at), bytes: Uint8ClampedArray.from(db, (v) => (v - LO) / STEP) }; // rounded, and held to 0 to 255
+    const col = { at: Math.round(at), measured: at, bytes: Uint8ClampedArray.from(db, (v) => (v - LO) / STEP) }; // rounded, and held to 0 to 255
     ring.push(col);
     if (ring.length > RING) ring.shift();
-    if (col.at <= until || (col.at <= noiseUntil && spend(col))) take(col);
+    if (col.at <= sentTo) return;
+    if (inside(wanted, col) || (inside(noiseWanted, col) && spend(col))) take(col);
     else cut();
   }
   // The server has no more room for spectrogram: none is kept or sent for the rest of the session.
@@ -275,7 +284,8 @@ export function createShare({ post, announce = () => {}, changed = () => {}, tri
     clearTimeout(session.alarm);
     session.off.abort();
     session = null;
-    [queue, bulk, waiting, ring, chunk, until, noiseUntil, noiseFrom, spent, sentTo] = [[], [], 0, [], [], 0, 0, null, [], 0];
+    [queue, bulk, waiting, ring, chunk, sentTo] = [[], [], 0, [], [], 0];
+    wanted = noiseWanted = noiseFrom = null;
     announce(null);
     if (full) changed();
   }

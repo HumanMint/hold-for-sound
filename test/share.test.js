@@ -839,3 +839,97 @@ test('sharing records the warehouse environment and each subsequent change', asy
   await r.share.flush();
   assert.deepEqual(r.events().filter((e) => e.k === 'site').map((e) => e.env), ['stage', 'warehouse', 'indoors', 'outdoors']);
 });
+
+for (const mark of [true, false]) {
+  test(`a clip before every reading cannot carry old columns into a later ${mark ? 'mark' : 'prediction'}`, async () => {
+    const r = rig();
+    const core = createCore({ load: () => null, save() {}, send() {}, clock: () => r.now });
+    const sizes = [];
+    core.begin('mic', RATE);
+    r.share.start();
+    core.share(r.since, (d) => {
+      if (d.columns) sizes.push(d.columns.length);
+      r.share.heard(d);
+    });
+    for (let ms = 100; ms <= 93_000; ms += 100) {
+      r.now = START + ms;
+      const pcm = new Float32Array(RATE / 10).fill(0.001);
+      if (ms <= 90_000 && ms % 1000 === 0) pcm.fill(1, 0, 2);
+      core.hear(pcm, r.now);
+      if (ms === 90_000) {
+        if (mark) r.share.mark(true);
+        else r.share.update(update(r.now, [], { windows: [{ start: r.now, end: r.now + 5000 }] }));
+      }
+    }
+    await r.share.flush();
+    const cols = r.columns();
+    assert.ok(cols.length > 0);
+    assert.equal(cols.filter((c) => c.at < START + 60_000).length, 0);
+    assert.equal(sizes[0], 8);
+    assert.ok(sizes.every((size) => size <= 8));
+    assert.equal(cols[0].at, START + 90_125);
+  });
+}
+
+test('delayed columns must fall inside a capture window, including when a new window opens', async () => {
+  for (const reason of ['mark', 'prediction', 'noise']) {
+    const r = rig();
+    r.share.start();
+    r.now = START + 90_000;
+    if (reason === 'mark') r.share.mark(true);
+    if (reason === 'noise') {
+      for (let s = 71; s < 90; s++) r.heard(second(s, { noise: true }, { columns: [] }));
+    }
+    const status = reason === 'prediction' ? expecting : { noise: reason === 'noise' };
+    const late = [10, 59, 61, 90, 151].flatMap((s) => second(s).columns);
+    r.heard(second(90, status, { columns: late }));
+    await r.share.flush();
+    assert.deepEqual(r.columns().map((c) => c.at), [61, 90].flatMap((s) => second(s).columns.map((c) => c.at)), reason);
+  }
+});
+
+test('turning sharing off and on keeps the rolling hour of unexplained noise spent', async () => {
+  const r = rig();
+  const fan = () => ({ noise: true });
+  for (const start of [0, 1655]) {
+    r.now = START + start * 1000;
+    r.share.start();
+    for (let s = start + 1; s <= start + 1650; s += 550) {
+      hear(r, s, s + 549, fan);
+      await r.share.flush();
+    }
+    r.share.stop();
+  }
+  assert.equal(r.columns().length, 7200);
+  r.now = START + 3600_000;
+  r.share.start();
+  hear(r, 3601, 3630, fan);
+  await r.share.flush();
+  assert.equal(r.columns().length, 7200 + 30 * 8);
+});
+
+test('repeated input gaps discard incomplete seconds even with no clip', () => {
+  const reports = [];
+  const core = createCore({ load: () => null, save() {}, send() {}, clock: () => START });
+  core.begin('mic', RATE);
+  core.share(START, (d) => reports.push(d));
+  const pcm = new Float32Array(RATE / 10).fill(0.001);
+  // 900 ms of input then 100 ms missing, followed by two continuous seconds.
+  for (let i = 1; i <= 220; i++) if (i > 200 || i % 10) core.hear(pcm, START + i * 100);
+  assert.equal(reports.length, 1);
+  assert.deepEqual(reports[0].columns.map((c) => c.at - START), Array.from({ length: 8 }, (_, i) => 20_125 + i * 125));
+});
+
+test('rounding cannot move a column inside the mark window or bridge two marks', async () => {
+  const r = rig();
+  r.share.start();
+  r.now = START + 40_000;
+  r.share.mark(true);
+  r.now = START + 160_000;
+  r.share.mark(false);
+  const times = [105_000, 129_999.75, 130_125, 219_875, 220_000.25];
+  const columns = times.map((ms) => ({ at: START + ms, db: new Float32Array(BINS) }));
+  r.heard(second(221, {}, { columns }));
+  await r.share.flush();
+  assert.deepEqual(r.columns().map((c) => c.at - START), [130_125, 219_875]);
+});
