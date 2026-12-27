@@ -211,6 +211,9 @@ export function createShare({ post, storage, locks, announce = () => {}, changed
       cut();
       stretch = col.at;
     }
+    // A record's columns are read back as evenly spaced from its first. At 44.1 kHz they are not
+    // quite, so a column off that step starts a new record of the same stretch.
+    else if (chunk.length && col.at - chunk.at(-1).at !== 1000 / COLUMNS_S) cut();
     chunk.push(col);
     sentTo = col.at;
     if (chunk.length === CHUNK) cut();

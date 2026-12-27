@@ -1212,3 +1212,27 @@ test('an oversized allowance retains the latest 7200 times and stays full', asyn
   assert.deepEqual(browser.faults, []);
   assert.equal(a.columns().length, 0);
 });
+
+test('every column is read back at the time it was measured, though columns are not exactly 125 ms apart', async () => {
+  const r = rig();
+  r.share.start();
+  const step = 125.01134; // 44.1 kHz
+  let next = START + 875;
+  for (let s = 1; s <= 120; s++) {
+    r.now = START + s * 1000;
+    const columns = [];
+    while (next <= r.now) {
+      columns.push({ at: next, db: Float32Array.from({ length: BINS }, () => -60) });
+      next += step;
+    }
+    r.heard(second(s, s === 10 ? expecting : {}, { columns }));
+    await r.share.flush();
+  }
+  const cols = r.columns();
+  assert.ok(cols.length > 250, `${cols.length}`);
+  // Every column read back at its own rounded time, and inside the stretch wanted around the aircraft.
+  const sent = [];
+  for (let t = START + 875; t <= START + 120_000; t += step) sent.push(Math.round(t));
+  for (const c of cols) assert.ok(sent.includes(c.at), `${c.at - START}`);
+  assert.ok(cols.every((c) => c.at <= START + 10_000 + AFTER_MS));
+});
