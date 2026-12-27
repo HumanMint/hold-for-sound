@@ -3,7 +3,7 @@
 import { windReadout } from './map-wind.js';
 import { CLASS_NAME, located, local } from './predict.js';
 import { STALE_MS, SOON_MS } from './status.js'; // when the page stops trusting its data, and when "clear" becomes "heads up"
-import { metresPerPixel, zoomFor, tiles, toScreen, sample, edge, clearSpot, overlaps, hit, place, labelSides, ringStep, compass, CUT_M, easeOut, morph, heardOn, heardNow, clocks, moving, trustLeftS, mmss, audibleIn, wording } from './map-geo.js';
+import { metresPerPixel, zoomFor, tiles, toScreen, sample, edge, clearSpot, overlaps, hit, place, leaderUntil, labelSides, ringStep, compass, CUT_M, easeOut, morph, heardOn, heardNow, clocks, moving, trustLeftS, mmss, audibleIn, wording } from './map-geo.js';
 
 // Free, keyless basemap, fetched by the browser. OpenStreetMap's tile policy asks for a visible credit,
 // the browser's own caching and Referer, and only the tiles being looked at. This map never pans, so
@@ -59,7 +59,7 @@ const drawn = new Map(); // hex -> where it was last drawn, in metres from the s
 const slip = new Map(); // hex -> { x, y, at }: how far the latest update moved it from where it was drawn
 const reshape = new Map(); // hex -> { from, shift, at, ease }: the path drawn before the latest update, and how far behind it is
 const trails = new Map(); // hex -> its reported positions over the last minute (none are added while it is lost)
-const sides = new Map(); // hex -> the side of the aircraft its label was last on
+const tags = new Map(); // hex -> the previous box, including the slot along an edge
 const placed = new Map(); // "Set" or an airport -> which of its places its name was last at
 try {
   if (localStorage.getItem('hfs-map-unit') === 'knots') windUnit = 'knots';
@@ -426,7 +426,8 @@ function draw() {
     marks.push(mark);
     // Beside the path, not on it; and on the side it had last time if that is still a good one.
     let order = labelSides(m.heading, p.x - centre.x, p.y - centre.y);
-    const was = e.off ? undefined : sides.get(c.hex);
+    const previous = tags.get(c.hex);
+    const was = e.off || previous?.edge != null ? undefined : previous?.side;
     let from = e;
     if (e.off) {
       // Beyond the edge: the label sits against the edge in its direction, with an arrow in it, so it
@@ -436,7 +437,7 @@ function draw() {
       order = [side];
     }
     // Where there is no room for the time as well, the name alone still says which aircraft this is.
-    labels.push({ hex: c.hex, x: from.x, y: from.y, w: Math.ceil(nameW + whenW + 14), narrow: when ? Math.ceil(nameW + 14) : 0, h: Math.round(theme.em * 1.6), must: c.hex === selected, order, was, c, p, m, s, e, when, mark });
+    labels.push({ hex: c.hex, x: from.x, y: from.y, w: Math.ceil(nameW + whenW + 14), narrow: when ? Math.ceil(nameW + 14) : 0, h: Math.round(theme.em * 1.6), must: c.hex === selected, order, was, previous, c, p, m, s, e, when, mark });
   }
   labels.sort((a, b) => b.must - a.must || rank(a.s) - rank(b.s) || (a.c.win?.start ?? 0) - (b.c.win?.start ?? 0));
   const inFrame = (el) => {
@@ -460,7 +461,14 @@ function draw() {
   const boxes = place(labels, w, h, taken, gap);
   for (const l of labels) {
     const box = boxes.get(l.hex);
-    if (l.cover && box) line([l.e, { x: box.x + box.w / 2, y: box.y + box.h / 2 }], 2, theme['ink-2']);
+    if (!box) continue;
+    box.until = leaderUntil(l.previous, box, now);
+    tags.set(l.hex, box);
+    if (l.cover || now < box.until || Math.abs(box.offset) > 12) {
+      const x = Math.max(box.x, Math.min(box.x + box.w, l.e.x));
+      const y = Math.max(box.y, Math.min(box.y + box.h, l.e.y));
+      line([l.e, { x, y }], 2, theme['ink-2']);
+    }
   }
 
   labels.reverse(); // the soonest, and the selected one, are drawn last and so on top
@@ -484,7 +492,6 @@ function draw() {
   for (const l of labels) {
     const box = boxes.get(l.hex);
     if (!box) continue;
-    if (!l.e.off) sides.set(l.hex, box.side);
     l.mark.box = box;
     // Filled like the status banner once it is the banner's business: coming within a minute, or audible.
     const lit = l.s === 'hold' || l.s === 'soon';
@@ -648,7 +655,7 @@ document.addEventListener('hfs:update', (e) => {
   const now = Date.now();
   const moved = !last || next.site.lat !== last.site.lat || next.site.lon !== last.site.lon;
   const refit = moved || !view.w || next.env !== last.env; // a new place, or walls that change how far matters
-  if (moved) for (const map of [drawn, slip, reshape, trails, sides, placed]) map.clear();
+  if (moved) for (const map of [drawn, slip, reshape, trails, tags, placed]) map.clear();
   const before = new Map(craft.map((c) => [c.hex, c.track]));
   const shift = last && (next.at - last.at) / 1000; // how far the paths' clock moved on
   last = next;
@@ -692,7 +699,7 @@ document.addEventListener('hfs:update', (e) => {
     trails.set(c.hex, trail);
   }
   const here = new Set(craft.map((c) => c.hex));
-  for (const map of [drawn, slip, reshape, trails, sides]) for (const hex of map.keys()) if (!here.has(hex)) map.delete(hex);
+  for (const map of [drawn, slip, reshape, trails, tags]) for (const hex of map.keys()) if (!here.has(hex)) map.delete(hex);
 
   readTheme();
   if (refit) layout();

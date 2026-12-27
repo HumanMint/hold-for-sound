@@ -224,11 +224,41 @@ function uncover(l, width, across, down, used, fits) {
   return best;
 }
 
+// Slide an arrow along its edge, or a name along the top or bottom of its aircraft,
+// before switching sides. When space opens again, return at most two pixels per draw.
+// Only the tag moves this way, never the aircraft.
+function slide(first, label, used, fits, gap) {
+  const { previous } = label;
+  const edge = label.order?.length === 1 ? first.side : undefined;
+  const [axis, size] = first.side < 2 ? ['y', 'h'] : ['x', 'w'];
+  const pin = first[axis];
+  const was = previous?.offset && previous.edge === edge ? previous[axis] : pin;
+  if (was === pin && fits(first)) return { ...first, edge };
+  const target = was + Math.max(-2, Math.min(2, pin - was));
+  const slots = [target, pin];
+  for (const b of used) slots.push(b[axis] - first[size] - 2, b[axis] + b[size] + 2);
+  slots.sort((a, b) => Math.abs(a - target) - Math.abs(b - target));
+  for (const at of slots) {
+    if (edge != null ? Math.abs(at - pin) > 2 * gap : at > label.x || at + first.w < label.x) continue;
+    const box = { ...first, [axis]: at, edge, offset: at - pin };
+    if (fits(box)) return box;
+  }
+}
+
+// Keep the link visible long enough to follow a switch, including when the tag changes
+// between an arrow on the edge and a name beside a visible aircraft.
+export function leaderUntil(previous, box, now) {
+  if (!previous) return 0;
+  if (previous.side !== box.side || previous.edge !== box.edge) return now + 1200;
+  return previous.until ?? 0;
+}
+
 // Gives each label a box beside its mark, on the first of its sides (0 right, 1 left, 2 above, 3 below,
 // then the four corners) that stays inside the w x h box and clear of `taken` boxes and earlier labels.
 // A label slides along the mark to stay in the box, so a mark at the edge keeps its label. `labels` are
-// { hex, x, y, w, h, narrow, must, order, was } in priority order. Keep the previous side (`was`)
-// while clear, then try `order`. One that fits nowhere is tried again at its `narrow` width, which
+// { hex, x, y, w, h, narrow, must, order, was, previous } in priority order. Keep the preferred
+// side (`was`) and any slide from the `previous` box while clear, then try `order`.
+// One that fits nowhere is tried again at its `narrow` width, which
 // the box reports as `short`; if that fits nowhere either it is left out, unless it is a `must`.
 // shortcut: first fit, nothing is moved to make room, so a crowded moment can leave a later aircraft
 // without a label. It is still drawn, and still in the list on the page.
@@ -256,17 +286,11 @@ export function place(labels, w, h, taken = [], gap = 12) {
       // Nothing is clear for a label that must show: keep its first choice on screen and let it overlap.
       box ??= l.must ? { ...order[0], x: Math.max(2, Math.min(w - 2 - width, order[0].x)), y: Math.max(2, Math.min(h - 2 - l.h, order[0].y)), forced: true } : undefined;
       if (sides[l.was]) order.unshift(sides[l.was]);
-      // A single preferred side pins an off-screen arrow to the edge. Before moving it a whole
-      // side away, try sliding it along that edge just enough to clear the obstruction.
-      if (l.order?.length === 1 && !fits(order[0])) {
-        const first = order[0];
-        const [axis, size] = first.side < 2 ? ['y', 'h'] : ['x', 'w'];
-        const offsets = used.flatMap((b) => [b[axis] - first[size] - 2, b[axis] + b[size] + 2]);
-        const distance = (v) => Math.abs(v - first[axis]);
-        const near = offsets.filter((v) => distance(v) <= gap).sort((a, b) => distance(a) - distance(b));
-        order.splice(1, 0, ...near.map((v) => ({ ...first, [axis]: v })));
-      }
-      const clear = order.find(fits) ?? (l.cover && uncover(l, width, across, down, used, fits));
+      // A single preferred side pins an off-screen arrow to the edge.
+      let clear;
+      if (l.order?.length === 1 || l.was === 2 || l.was === 3) clear = slide(order[0], l, used, fits, gap);
+      clear ??= order.find(fits);
+      if (!clear && l.cover) clear = uncover(l, width, across, down, used, fits);
       if (clear) {
         box = clear;
         break;
