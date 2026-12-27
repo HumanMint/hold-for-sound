@@ -1002,3 +1002,70 @@ test('a quiet spell cannot free the hourly allowance early for buffered noise', 
   await r.share.flush();
   assert.deepEqual(stretches(r), [[3600.125, 3600.125, 3625, 200]]);
 });
+
+test('a second sharing tab cannot free allowance for sound buffered in the first', async () => {
+  let saved;
+  const storage = { getItem: () => saved, setItem: (_, value) => { saved = value; } };
+  const r = rig({ storage });
+  r.share.start();
+  const core = createCore({ load: () => null, save() {}, send() {}, clock: () => r.now });
+  core.share(r.since, (d) => r.share.heard(d));
+  const room = createSynth({ sampleRate: RATE, background: 40, seed: 66 });
+  function play(loud) {
+    const pcm = room.render([], r.now, r.now, 1);
+    if (loud) for (let i = 0; i < pcm.length; i++) pcm[i] *= 8;
+    for (let i = 0; i < RATE; i += RATE / 10) core.hear(pcm.subarray(i, i + RATE / 10), (r.now += 100));
+  }
+
+  core.begin('mic', RATE);
+  for (let s = 0; s < 1200; s++) {
+    play(s % 60 >= 30);
+    if (s % 300 === 299) await r.share.flush();
+  }
+  core.stop();
+  const first = r.columns();
+  assert.equal(first.length, 7200);
+  assert.equal(first[0].at, START + 26_000);
+
+  r.now = START + 3566_000;
+  core.begin('mic', RATE);
+  for (let s = 3566; s < 3648; s++) play(s >= 3623);
+  const other = rig({ storage });
+  other.now = START + 3648_200;
+  const before = saved;
+  other.share.start();
+  const after = saved;
+  // The reading at 3649 s wants columns from 3619 s. None are free before 3626 s.
+  play(true);
+  play(true);
+  await r.share.flush();
+  const columns = r.columns();
+  assert.equal(columns.filter((c) => c.at < START + 3626_000).length, 7200);
+  assert.equal(columns[7200].at, START + 3626_000);
+  assert.ok(after === before, 'starting another tab cannot prune the shared allowance');
+});
+
+test('interleaved tabs count coincident columns twice and restore missing reservations', async () => {
+  let saved = JSON.stringify(Array.from({ length: 6872 }, (_, i) => START - 1000_000 + i * 125));
+  const storage = { getItem: () => saved, setItem: (_, value) => { saved = value; } };
+  const a = rig({ storage });
+  const b = rig({ storage });
+  a.share.start();
+  b.share.start();
+  const noise = () => ({ noise: true });
+  hear(a, 1, 20, noise);
+  hear(b, 1, 20, noise);
+  const earlier = saved;
+  hear(a, 21, 21, noise);
+  const full = saved;
+  assert.equal(JSON.parse(full).length, 7200);
+  hear(b, 21, 21, noise);
+  // A delayed write loses the final eight reservations. The next read must repair it.
+  saved = earlier;
+  hear(b, 22, 22, noise);
+  assert.ok(saved === full, 'restore the original times, without spending the last eight twice');
+  hear(a, 22, 22, noise);
+  await a.share.flush();
+  await b.share.flush();
+  assert.deepEqual([a.columns().length, b.columns().length], [168, 160]);
+});
