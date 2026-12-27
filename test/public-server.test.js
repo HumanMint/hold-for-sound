@@ -94,6 +94,11 @@ test('public mode keeps the stats private, refuses unconsented uploads and bound
   for (let i = 0; i < 300; i++) await request('/api/log', uploader, 'POST');
   assert.equal((await request('/api/log', uploader, 'POST')).status, 429);
   assert.equal((await request('/api/aircraft?lat=33.938&lon=-118.440', uploader)).status, 200);
+  // And the other way: flight data cannot use up the uploads' minute.
+  const watcher = { 'cf-connecting-ip': '192.0.2.4' };
+  for (let i = 0; i < 300; i++) await request('/api/log', watcher);
+  assert.equal((await request('/api/log', watcher)).status, 429);
+  assert.notEqual((await request('/api/log', watcher, 'POST')).status, 429);
 });
 
 test('in public a browser keeps the files of the running release and nothing else, and they are the bytes that were hashed', async (t) => {
@@ -683,7 +688,7 @@ test('a provider reset delay longer than a day is held to a day', async (t) => {
   assert.ok(Number(first.headers['retry-after']) <= 86_400, first.headers['retry-after']);
 });
 
-test('sharing: three grants per client address, and posts capped per grant and per address each hour', async (t) => {
+test('sharing: six live grants per client address, and posts capped per grant and per address each hour', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'hfs-share-caps-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const clock = join(dir, 'clock');

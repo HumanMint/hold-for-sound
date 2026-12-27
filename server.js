@@ -94,7 +94,7 @@ setInterval(() => {
   seen.prune();
   forgetLookups();
   for (const limit of [places, searches, grantBytes, clientBytes, contacts]) limit.sweep();
-  for (const [ip, hit] of callers) if (Date.now() - hit.at >= MIN) callers.delete(ip);
+  for (const [ip, entry] of callers) if (Object.values(entry).every((hit) => Date.now() - hit.at >= MIN)) callers.delete(ip);
   forgetAnswers();
   weather.sweep();
 }, MIN).unref();
@@ -539,12 +539,16 @@ async function handle(req, res) {
         const now = Date.now();
         // Session log uploads have their own minute, so a backlog sent after a reconnect cannot
         // refuse the flight data the banner needs. Their bytes are capped per grant and address.
-        const bucket = req.method === 'POST' && url.pathname === '/api/log' ? `log ${who}` : who;
-        let hit = callers.get(bucket);
-        if (!hit || now - hit.at >= 60_000) {
-          if (callers.size >= 5000) callers.delete(callers.keys().next().value);
-          callers.set(bucket, hit = { at: now, count: 0 });
+        // Both minutes are kept in one entry per address, so the table holds as many addresses as before.
+        const kind = req.method === 'POST' && url.pathname === '/api/log' ? 'log' : 'api';
+        let entry = callers.get(who);
+        if (!entry || ['api', 'log'].every((k) => !entry[k] || now - entry[k].at >= 60_000)) {
+          if (!entry && callers.size >= 5000) callers.delete(callers.keys().next().value);
+          callers.delete(who);
+          callers.set(who, entry = {});
         }
+        let hit = entry[kind];
+        if (!hit || now - hit.at >= 60_000) hit = entry[kind] = { at: now, count: 0 };
         if (++hit.count > 300) {
           seen.count('refused');
           res.setHeader('retry-after', '60');
