@@ -30,15 +30,11 @@
 #listen > .key { grid-row: 4; }
 #listen > .tried { grid-row: 5; }
 #listen > .about { grid-row: 6; }
-#listen > .learned { grid-row: 7; }
-#listen > .controls { grid-row: 8; }
+#listen > .controls { grid-row: 7; }
+#listen > .learned { grid-row: 8; }
 #listen [hidden] { display: none !important; }
 #listen p { max-width: 76ch; text-wrap: pretty; }
 #listen p:empty { display: none; }
-
-/* Said while the demo runs, beside the heading and again on the canvas. */
-#listen .tag { display: none; margin-left: 0.375rem; padding: 0 0.375rem; font-size: var(--text-s); font-weight: 700; color: var(--bg); background: var(--ink); border-radius: var(--radius); }
-#listen[data-source='demo'] .tag { display: inline-block; }
 
 #listen .head { min-height: var(--title, 0); font-size: var(--text-l); font-weight: 700; line-height: 1.2; border-bottom: var(--rule, 0) solid var(--ink); }
 
@@ -62,14 +58,21 @@
 /* Which aircraft the engine tried against the sound, one line each: folded away, for working out why one was not matched. */
 #listen .tried { font-size: var(--text-s); color: var(--ink-2); }
 #listen .tried summary { width: max-content; min-height: 2.75rem; padding-block: 0.625rem; font-weight: 600; cursor: pointer; }
-#listen .tried ul { margin: 0; padding: 0; list-style: none; font-variant-numeric: tabular-nums; }
+#listen .tried ul { height: 7lh; overflow-y: auto; margin: 0; padding: 0; list-style: none; font-variant-numeric: tabular-nums; }
 
-#listen .learned { display: grid; gap: 0.375rem; }
-#listen .last { font-weight: 700; }
+/* Readings, the latest pass and tuning change as we listen. Keep the controls and the log
+   still, with room to scroll longer reports as in .say. */
+#listen .learned { display: grid; gap: 0.375rem; container-type: inline-size; }
+#listen .report { height: calc(4lh + 0.375rem); overflow-y: auto; }
+@container (width < 20rem) { #listen .report { height: calc(6lh + 0.375rem); } }
+@container (width < 11rem) { #listen .report { height: calc(9lh + 0.375rem); } }
+@container (width >= 42rem) { #listen .report { height: calc(2lh + 0.375rem); } }
+#listen .last { margin-top: 0.375rem; font-weight: 700; }
+#listen[data-source='mic'] .forget[hidden] { display: block !important; visibility: hidden; }
 #listen .confirm button { margin-left: 0.375rem; }
 
 #listen .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; }
-#listen button { min-height: 2.75rem; padding: 0 1rem; font: inherit; font-weight: 700; color: var(--bg); background: var(--ink); border: 1px solid var(--ink); border-radius: var(--radius); cursor: pointer; }
+#listen button { min-height: 2.75rem; max-width: 100%; overflow-wrap: anywhere; padding: 0 min(1rem, 5%); font: inherit; font-weight: 700; color: var(--bg); background: var(--ink); border: 1px solid var(--ink); border-radius: var(--radius); cursor: pointer; }
 #listen button.quiet { color: var(--ink); background: none; border-color: var(--ink-2); }
 #listen .input { display: flex; align-items: center; gap: 0.5rem; min-width: 0; font-weight: 700; }
 #listen select { min-width: 0; max-width: 100%; min-height: 2.75rem; padding: 0 0.5rem; font: inherit; font-weight: 500; color: var(--ink); background: var(--panel); border: 1px solid var(--ink-2); border-radius: var(--radius); }

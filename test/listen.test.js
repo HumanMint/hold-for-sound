@@ -381,7 +381,7 @@ test('what is heard is said in words that change only with the facts', () => {
   const head = (s, stale = false) => say({ status: s, name, stale })[0];
   const body = (s, stale = false) => say({ status: s, name, stale })[1];
   assert.deepEqual(say({ status: status([], false), name }), ['Learning the background', 'About 20 seconds.']);
-  assert.deepEqual(say({ status: status([]), name }), ['Quiet', '']);
+  assert.deepEqual(say({ status: status([]), name }), ['No match', '']);
   assert.deepEqual(say({ status: { clipping: true, ready: false }, name }), ['Input clipping', 'Lower the input level.']);
   assert.deepEqual(say({ status: status([heardAs('bbb222', 'doppler')]), name }), ['Hearing N123AB', 'Matched by pitch.']);
   assert.deepEqual(say({ status: status([heardAs('bbb222', 'doppler'), heardAs('aaa111', 'doppler')]), name }), ['Hearing N123AB and UAL12', 'Matched by pitch.']);
@@ -406,7 +406,7 @@ test('what is heard is said in words that change only with the facts', () => {
   assert.deepEqual(say({ status: status([heardAs(null, 'level')]), name }), ['Unexplained noise', 'No tracked aircraft fits it.']);
   // With flight data stopped, nothing heard is pinned on an aircraft from an old forecast.
   assert.deepEqual(say({ status: status([heardAs('aaa111', 'envelope')]), name, stale: true }), ['Noise', 'No flight data to match it to.']);
-  assert.equal(head(status([]), true), 'Quiet');
+  assert.equal(head(status([]), true), 'No match');
   // The same facts give the same words, whatever the numbers beside them.
   assert.deepEqual(say({ status: { ...status([]), rise: 0.4, level: -61 }, name }), say({ status: { ...status([]), rise: 1.9, level: -58 }, name }));
   // The panel keeps one line for a headline and two for what follows (listen.css), on a phone 320 px
@@ -424,31 +424,47 @@ test('what is heard is said in words that change only with the facts', () => {
   assert.equal(new Set(Object.values(PROBLEMS).map(([title]) => title)).size, Object.keys(PROBLEMS).length, 'and no two read the same');
 });
 
+test('the demo identifies its source even when there is no match', () => {
+  const demo = (s, stale = false) => say({ status: s, name, stale, demo: true });
+  assert.deepEqual(demo(status([], false)), ['Demo · Learning', 'About 20 seconds.']);
+  assert.deepEqual(demo(status([])), ['Demo · No match', '']);
+  const match = status([heardAs('aaa111', 'envelope')]);
+  assert.deepEqual(demo(match), ['Demo · Hearing UAL12', 'Matched by loudness.']);
+  assert.deepEqual(demo(match, true), ['Demo · Noise', 'No flight data to match it to.']);
+  assert.deepEqual(demo(status([heardAs(null, 'level', ['aaa111'])])), ['Demo · Unmatched noise', 'Could be UAL12.']);
+});
+
 const pass = (floor, more) => ({ hex: 'aaa111', category: 'A3', how: 'envelope', heard: true, confidence: 0.75, predPeak: floor + 12, floor, ...more });
 const missed = (predPeak) => ({ hex: 'aaa111', category: 'A3', how: 'unheard', heard: false, confidence: 0.7, predPeak, floor: null });
 
-test('what was learned is a short status: how many aircraft, the level, and how sure', () => {
+test('a match without a measured level is heard but does not count for tuning', () => {
+  const heard = pass(39, { name: 'UAL12', floor: null });
+  assert.equal(recap(heard), 'Last: UAL12 heard by loudness, not used for tuning.');
+  assert.equal(explain(tune([heard]), { floor: 35 }), 'Passes used for tuning: 0 of 4.');
+});
+
+test('what was learned is a short status: how many passes, the level, and how sure', () => {
   const at = { floor: 35 };
-  assert.equal(explain(tune([]), at), 'Learning: 0 of 4 aircraft heard.');
-  assert.equal(explain(tune([pass(39)]), at), 'Learning: 1 of 4 aircraft heard.');
+  assert.equal(explain(tune([]), at), 'Passes used for tuning: 0 of 4.');
+  assert.equal(explain(tune([pass(39)]), at), 'Passes used for tuning: 1 of 4.');
   // Aircraft the page expected and the microphone did not hear never move the level, and are never
   // counted as something it was learned from: a covered or muted microphone looks the same. They get
   // a few words of their own, which leave the judgement to the user.
   const NOTE = / (\d+) expected aircraft not heard: check the microphone, or raise the level\.$/;
-  assert.equal(explain(tune([pass(39), missed(30)]), at), 'Learning: 1 of 4 aircraft heard. 1 expected aircraft not heard: check the microphone, or raise the level.');
-  assert.match(explain(tune([missed(30), missed(31)]), at), /^Learning: 0 of 4 aircraft heard\. /);
+  assert.equal(explain(tune([pass(39), missed(30)]), at), 'Passes used for tuning: 1 of 4. 1 expected aircraft not heard: check the microphone, or raise the level.');
+  assert.match(explain(tune([missed(30), missed(31)]), at), /^Passes used for tuning: 0 of 4\. /);
   assert.equal(explain(tune([missed(30), missed(31)]), at).match(NOTE)[1], '2');
 
   const four = explain(tune([38, 39, 39, 40].map((f) => pass(f))), { floor: 39 });
-  assert.equal(four, 'Learned from 4 aircraft: warning level 39 dBA (estimate), settling ±1 dB.', 'the level is called an estimate where it is given');
+  assert.equal(four, 'Learned from 4 passes: warning level 39 dBA (estimate), settling ±1 dB.', 'the level is called an estimate where it is given');
   assert.doesNotMatch(four, NOTE, 'nothing is said about unheard aircraft when there were none');
 
   // Lowered before four (tune.js): said, with how many it rests on.
-  assert.equal(explain(tune([pass(12.7), pass(10)], 20), { floor: 15 }), 'Learning: 2 of 4 aircraft heard. Level lowered to 13 dBA (estimate). Slider stops at 15.');
+  assert.equal(explain(tune([pass(12.7), pass(10)], 20), { floor: 15 }), 'Passes used for tuning: 2 of 4. Level lowered to 13 dBA (estimate). Slider stops at 15.');
 
   const nine = tune([...[38, 39, 39, 40, 39, 39, 38, 40, 39].map((f) => pass(f)), missed(60), missed(61)]);
   const told = explain(nine, { floor: 42 });
-  assert.match(told, /^Learned from 9 aircraft: warning level 39 dBA \(estimate\), settled\. You moved it to 42\. /);
+  assert.match(told, /^Learned from 9 passes: warning level 39 dBA \(estimate\), settled\. You moved it to 42\. /);
   assert.equal(told.match(NOTE)[1], '2', 'the two unheard aircraft are mentioned apart');
   assert.doesNotMatch(told, /unheard|Learned from 11|and 2 that/, 'and not as something the level was learned from');
   assert.equal(nine.floor, tune([38, 39, 39, 40, 39, 39, 38, 40, 39].map((f) => pass(f))).floor, 'which they did not move');
