@@ -41,6 +41,7 @@ let anew = true; // the next work() is a first look: nothing is known of what th
 let feedError = ''; // the error from the last poll, or '' if it worked
 let pace = pacer(); // when to ask for flight data again, and when the server said it may come back (feed.js)
 let holding = false;
+let approach = null; // the last approach announced, and when Clear interrupted it
 let trusted = null; // the last status on fresh data, and the ones it came `by` (render()): an outage cannot confirm the end of a hold
 const warned = new Map(); // advisory and hex -> epoch ms last logged
 let taxiing = []; // aircraft on the ground that would be audible if they took off
@@ -119,7 +120,7 @@ const send = (name, detail) => document.dispatchEvent(new CustomEvent(name, { de
 // when the microphone has nothing to say any more (null while the slider is your own). An early floor
 // only stands in for your own level, so moving the slider under one sets that level too.
 let tuned = { floor: null, trim: {} };
-let matched = null; // a recent pitch or loudness match can only extend a hold
+let matched = null; // a fresh pitch or loudness match extends a hold, then qualifies Clear
 let audibility = null; // ephemeral microphone evidence, expires after two seconds
 let timing = { offsets: {}, lag: null }; // how late the feed has been running here (hfs:timing)
 let widened = {}; // for each mic place, hex -> the last window widened by it, kept to its widened end (widen.js)
@@ -139,7 +140,7 @@ function endDemo() {
 // What was learned belongs to one set and one environment, so it is dropped when either changes.
 // listen.js then sends what it knows about the new one.
 function untune() {
-  matched = audibility = null;
+  approach = matched = audibility = null;
   if (trusted) trusted.recent = trusted.warned = null;
   crewLevel = null;
   endDemo();
@@ -257,14 +258,19 @@ document.addEventListener('visibilitychange', keepAwake);
 // and its title say Paused.
 let turnedAt = stamp(); // when the page was last shown or hidden
 let heardAt = { at: 0, ran: -Infinity }; // when it last listened
-document.addEventListener('hfs:heard', ({ detail: { status: s, stale } }) => {
+document.addEventListener('hfs:heard', ({ detail: { status: s, stale, demo } }) => {
   heardAt = stamp();
   // Listen for the same named matches the panel shows, even during the fade after the noise flag drops.
-  matched = !stale && s?.ready && s.signal && !s.clipping
-    ? { at: s.at, hexes: s.heard.filter((h) => h.how === 'doppler' || h.how === 'envelope').map((h) => h.hex) }
-    : null;
+  const hexes = !stale && s?.ready && s.signal && !s.clipping
+    ? s.heard.filter((h) => h.hex && (h.how === 'doppler' || h.how === 'envelope')).map((h) => h.hex)
+    : [];
+  const before = matched;
+  // The feed may have dropped a track that the listener can still name.
+  const flight = (hex) => known.get(hex)?.ac.flight?.trim() || trusted?.recent?.get(hex)?.w.flight || before?.names.get(hex) || hex;
+  const names = new Map(hexes.map((hex) => [hex, flight(hex)]));
+  matched = hexes.length ? { at: s.at, hexes, names, demo } : null;
   // A match can come back between polls. Act on it immediately, just as when it stops.
-  if (trusted?.match || (trusted?.state !== 'hold' && matched?.hexes.some((hex) => trusted?.recent?.has(hex)))) render();
+  if (trusted?.match || (trusted?.state !== 'hold' && (before || matched))) render();
 });
 // By whichever clock says longer: one stops while the device sleeps, the other can be set back.
 const since = ({ at, ran }) => Math.max(Date.now() - at, performance.now() - ran);
@@ -416,7 +422,7 @@ function rework() {
 // Nothing known of the sky any more, as on a page just opened: the next answer starts afresh.
 function forget() {
   newest = ++turns; // whatever is still on its way was asked for before this
-  held = weather = trusted = matched = null;
+  held = weather = trusted = matched = approach = null;
   lastData = every = 0;
   listed.clear();
   holding = false;
@@ -441,8 +447,9 @@ const bar = $('bar');
 const both = [$('status'), bar];
 // `bound` marks a countdown that is a limit and not a promise ("or less"): the slim bar must say so too.
 // While the runways are not known, every Clear says beside it what that leaves out.
-function show(state, word, count, what, then, bound = false) {
+function show(state, word, count, what, then, { bound, hearing } = {}) {
   const blind = state === 'clear' && !site.runways ? 'Takeoffs not predicted' : '';
+  const note = [hearing, blind].filter(Boolean).join(' · ');
   if (bar.className !== state) for (const el of both) el.className = state;
   for (const el of both) {
     el.toggleAttribute('data-stale', !state); // no state while watching means the data can't be trusted
@@ -450,11 +457,11 @@ function show(state, word, count, what, then, bound = false) {
     put(el.querySelector('.count'), count);
   }
   put(bar.querySelector('.count'), count && bound ? `${count} or less` : count);
-  put(bar.querySelector('.note'), blind);
-  put($('what'), blind || what);
+  put(bar.querySelector('.note'), note);
+  put($('what'), note || what);
   put($('then'), then);
-  document.title = `${word} ${count}`.trim() + (blind && ` · ${blind}`);
-  if (banner !== word && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  document.title = `${word} ${count}`.trim() + (note && ` · ${note}`);
+  if (banner !== word && !approach?.repeat && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
     for (const el of both) el.querySelector('.lamp').animate({ opacity: [1, 0.15, 1] }, { duration: 500, iterations: 3 });
   }
   banner = word;
@@ -656,7 +663,7 @@ function schedule(now, shown) {
     consider(Math.ceil(w.start));
     consider(Math.ceil(w.end));
   }
-  if (shown.match) consider(Math.floor(matched.at + MIC_FRESH_MS) + 1);
+  if (matched && (shown.match || shown.state === 'clear')) consider(Math.floor(matched.at + MIC_FRESH_MS) + 1);
   for (const expiry of shown.warned?.values() ?? []) consider(expiry);
   if (shown.settle) consider(Math.ceil(shown.settle));
   // Count whole seconds back from the target, so another redraw cannot round to zero before it.
@@ -695,7 +702,7 @@ function render() {
   const shown = caution(baseline, now, trusted, matches);
   if (shown.state) trusted = { ...shown, by };
   else {
-    matched = null;
+    approach = matched = null;
     if (trusted) trusted.warned = null; // an outage cancels drift, but cannot confirm a hold
   }
   // The background check can keep an aircraft active while the two earlier rules are already
@@ -745,6 +752,17 @@ function render() {
   const live = audible.filter((w) => w.end > now);
   const hold = state === 'hold';
   const headsUp = state === 'soon' && bar.className !== 'soon';
+  // A correction can put the same approach just under a minute for only milliseconds per poll.
+  // Show every crossing immediately, but announce it once until ten continuous seconds of Clear.
+  if (state === 'clear' && approach) {
+    approach.clear ??= now;
+    if (now - approach.start >= 1500) approach.repeat = false; // blink again after a sustained warning
+  } else if (state !== 'soon' || unsure || quiet) approach = null;
+  else if (headsUp) {
+    const hex = next.first.hex;
+    const repeat = approach?.hex === hex && now - approach.clear < 10_000;
+    approach = { hex, start: now, repeat };
+  }
   const name = (members) => {
     if (members.length === 1) return label(members[0]) + doing(members[0]);
     const names = members.map((w) => w.flight || w.hex).sort();
@@ -775,6 +793,8 @@ function render() {
 
   const count = until == null ? '' : mmss(until - now, Math.ceil);
   const check = shown.match ? `Still hearing ${shown.match.flight || shown.match.hex}` : 'Checking flight data';
+  // After the fixed check deadline a fresh match still matters. Don't promise a quiet interval.
+  const hearing = state === 'clear' && matches.length ? `${matched.demo ? 'Demo' : 'Mic'} hears ${[...matched.names.values()].join(' + ')}` : '';
   if (checking) {
     show('hold', 'Hold', early ? count : '', check, `${mayDepart}${passing}.`);
   } else if (hold) {
@@ -790,9 +810,12 @@ function render() {
     show('soon', 'Heads up', count, next ? 'until an aircraft is audible' : 'not heard', `${mayDepart}${label(quiet)}: not heard.${next ? ` Next: ${about(next)}` : ''}`);
   } else if (state === 'soon') {
     show('soon', 'Heads up', count, 'until an aircraft is audible', `${mayDepart}${about(next)}`);
+  } else if (hearing) {
+    const forecast = next ? `Next in ${count}: ${about(next)}` : '';
+    show('clear', 'Clear', '', '', `${mayDepart}${fast}${forecast}${checked}`.trim(), { hearing });
   } else if (next) {
     const more = taxi ? 'or less: one may take off' : fast ? `or less: takeoffs at ${from.join(' and ')}` : 'until the next aircraft';
-    show('clear', 'Clear', count, more, `${mayDepart}${fast}Next: ${about(next)}${checked}`, !!(taxi || fast));
+    show('clear', 'Clear', count, more, `${mayDepart}${fast}Next: ${about(next)}${checked}`, { bound: taxi || fast });
   } else if (taxi) {
     // No countdown: nobody can say how long it stays quiet with an aircraft about to depart.
     show('clear', 'Clear', '', 'for now: one may take off', `${taxi}.${checked}`);
@@ -808,7 +831,7 @@ function render() {
       warned.set(key, now);
       log(headsUp ? 'soon' : 'advisory', `${headsUp ? 'Heads up: ' : ''}Contact lost with ${label(unsure)}. It may still be audible.`);
     }
-  } else if (headsUp) {
+  } else if (headsUp && !approach?.repeat) {
     log('soon', quiet ? `Heads up: ${label(quiet)} not heard.` : `Heads up: ${name(next.members)} in ${count}.`);
   }
   // Several aircraft often start taxiing together: one entry for all of them keeps the log quiet.
@@ -824,7 +847,7 @@ function render() {
     log('hold', checking ? `Hold: ${check}.` : `Hold: ${passing}. Clear in about ${mmss(until - now)}.`);
   } else if (!hold && holding) {
     holding = false;
-    if (state === 'clear') log('clear', `Clear. ${next ? `Next aircraft in ${mmss(next.start - now)}.` : 'Nothing else predicted.'}${site.runways ? '' : ' Takeoffs not predicted.'}`);
+    if (state === 'clear') log('clear', `Clear${hearing ? ` · ${hearing}` : ''}. ${next ? `Next aircraft in ${mmss(next.start - now)}.` : 'Nothing else predicted.'}${site.runways ? '' : ' Takeoffs not predicted.'}`);
   }
 
   // A row that changes place or list can lose keyboard focus: put it back on the same aircraft.
