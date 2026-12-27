@@ -13,7 +13,7 @@
 //       locks           Web Locks for one tab to capture unexplained noise
 //       storage         local storage for the last hour of unexplained noise times only
 //       post(text, signal)   sends one batch. A promise of the server's answer: { full: true } when
-//                       its log has no more room, { spec: false } when it has none for spectrogram
+//                       its log has no more room, { retry: seconds } when it refused the batch for now, { spec: false } when it has none for spectrogram
 //                       (log.js), anything else once the batch is dealt with. It rejects when the batch
 //                       did not get through, and the same batch is sent again next time.
 //                       `signal` aborts when sharing is switched off: the request is to be cancelled.
@@ -371,6 +371,8 @@ export function createShare({ post, storage, locks, announce = () => {}, changed
         const answer = await post(s.pending, s.off.signal);
         if (session !== s) return; // switched off while it was on its way
         if (answer?.full) return end(true);
+        // Refused for now: nothing more is sent, by any flush, until the server's wait is over.
+        if (answer?.retry > 0) return void (s.retryAt = clock() + answer.retry * 1000);
         s.pending = null;
         if (answer?.spec === false && s.spec) unspec();
       }
@@ -482,7 +484,7 @@ export function createShare({ post, storage, locks, announce = () => {}, changed
       const s = session;
       if (!s) return Promise.resolve();
       cut(); // what there is of the spectrogram goes now, not when its 10 s are full
-      if (!s.sending && (s.pending || queue.length || bulk.length)) s.sending = send(s).finally(() => (s.sending = null));
+      if (!s.sending && !(clock() < s.retryAt) && (s.pending || queue.length || bulk.length)) s.sending = send(s).finally(() => (s.sending = null));
       return s.sending ?? Promise.resolve();
     },
   };

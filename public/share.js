@@ -51,6 +51,9 @@ async function post(text, off) {
   const res = await fetch('api/log', { method: 'POST', headers: { 'x-hfs-share': grant.token }, body: text, keepalive: true, signal: AbortSignal.any?.([off, AbortSignal.timeout(15_000)]) ?? off });
   if (res.status === 403 || res.status === 404) return { full: true }; // the server keeps no log any more
   if (res.status === 400 || res.status === 413) return {}; // it will never take this batch: let it go
+  // Refused for now: the same batch waits as long as the server says, since flight data shares its count.
+  const wait = Number(res.headers.get('retry-after'));
+  if (res.status === 429 && wait > 0) return { retry: wait };
   if (!res.ok) throw new Error(res.status);
   return res.json();
 }
