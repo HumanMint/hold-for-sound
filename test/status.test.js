@@ -54,6 +54,34 @@ test('only a pass that started can extend the check, and a new hold or stale dat
   assert.equal(back.checking, undefined);
 });
 
+test('the same correction every poll cannot renew Heads up, even with a short dip under a minute', () => {
+  let was;
+  for (let t = 0; t <= 900_000; t += 1000) {
+    const now = NOW + t;
+    const start = t < 5000 ? 58_960 : t - t % 5000 + 64_960;
+    const predict = (at) => caution(status([win('a', start / 1000, start / 1000 + 20)], at, at), at, was, []);
+    was = predict(now);
+    assert.equal(was.state, t < 10_000 ? 'soon' : 'clear', `at ${t} ms`);
+    if (t % 5000 === 4000) {
+      was = predict(now + 999);
+      assert.equal(was.state, 'soon');
+    }
+  }
+});
+
+test('each participant gets at most twenty seconds from its own end', () => {
+  const a = win('a', -1, 1);
+  const b = win('b', 0, 7);
+  const both = caution(status([a, b], NOW, NOW), NOW, null, []);
+  const last = caution(status([b], NOW + 1000, NOW), NOW + 1000, both, []);
+  const clear = status([], NOW + 7000, NOW);
+  const fading = caution(clear, NOW + 7000, last, ['a']);
+  assert.equal(fading.until, NOW + 1000 + CONFIRM_MS);
+  const over = caution(clear, NOW + 21_000, fading, ['a']);
+  assert.equal(over.state, 'clear');
+  assert.equal(caution(clear, NOW + 21_000, over, ['b']).until, NOW + 7000 + CONFIRM_MS);
+});
+
 test('nothing predicted is clear with no countdown', () => {
   assert.deepEqual(status([], NOW, NOW), { state: 'clear', until: null, next: undefined });
 });

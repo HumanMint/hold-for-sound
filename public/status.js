@@ -76,12 +76,25 @@ export function steady(s, now, was, dataAt = now) {
   return { state: 'hold', checking: true, early, lostAt, due, settle, need, until: early && dataAt >= need ? settle : lostAt + CONFIRM_MS, current: was.current, next: s.next };
 }
 
-// Apply only after both steady() checks. Their histories and deadlines stay independent of anything
-// the microphone adds here. No data still wins, and a new hold always starts at once.
+// Only a real prediction can put an aircraft in this map or renew its deadline. An early
+// disappearance starts its 20 s then, even while another aircraft keeps the group on Hold.
+// A late redraw cannot move the deadline past the predicted end plus those 20 s.
+function participants(was, now) {
+  const recent = new Map();
+  for (const [hex, member] of was?.recent ?? []) {
+    const until = member.until ?? Math.min(now, Math.ceil(member.w.end)) + CONFIRM_MS;
+    if (until > now) recent.set(hex, { ...member, until });
+  }
+  return recent;
+}
+
+// Apply only after all three steady() checks. Their histories and deadlines stay independent of
+// anything the microphone adds here. No data still wins, and a new hold always starts at once.
 export function caution(s, now, was, matches) {
   if (!s.state) return s;
+  const recent = participants(was, now);
   if (s.state === 'hold') {
-    if (s.checking) return { ...s, group: was.group };
+    if (s.checking) return { ...s, group: was.group, recent };
     // Keep the names of recent participants through a brief dropout, without keeping their times.
     const group = new Map(s.current.members.map((w) => [w.hex, { w, at: now }]));
     if (was?.group && s.current.members.some((w) => was.group.has(w.hex))) {
@@ -89,24 +102,27 @@ export function caution(s, now, was, matches) {
         if (!group.has(hex) && member.w.start <= member.at && now - member.at <= SETTLE_MS) group.set(hex, member);
       }
     }
-    return { ...s, group };
+    for (const w of s.current.members) if (w.start <= now) recent.set(w.hex, { w, group });
+    return { ...s, group, recent };
   }
-  if (was?.state === 'hold') {
-    // Only a fresh match to a participant that was actually due. The same 20 s limit runs from
-    // the end of the prediction, even if a sound keeps matching or changes identity.
-    const lostAt = was.checking ? was.lostAt : now;
-    const match = matches.map((hex) => was.group.get(hex)).find((m) => m && m.w.start <= m.at);
-    if (match && now < lostAt + CONFIRM_MS) {
-      return { state: 'hold', checking: true, lostAt, until: lostAt + CONFIRM_MS, current: was.current, group: was.group, match: match.w, next: s.next };
+
+  // shortcut: allow up to 5 s of drift during the first two polls after a warning. Remember
+  // the original expiry even through Clear: a brief dip under a minute must not restart it.
+  const warned = new Map();
+  let drift = false;
+  for (const w of s.next?.members ?? []) {
+    const left = w.start - now;
+    const expiry = was?.warned?.get(w.hex);
+    if (left < SOON_MS) warned.set(w.hex, expiry ?? now + 10_000);
+    else if (expiry && left <= SOON_MS + 5000) {
+      warned.set(w.hex, expiry);
+      if (now < expiry) drift = true;
     }
   }
-  // shortcut: allow one poll's worth of drift beyond a minute, only on the way out of Heads up.
-  if (s.next) {
-    const warned = new Set();
-    for (const w of s.next.members) {
-      if (w.start - now < SOON_MS || (was?.warned?.has(w.hex) && w.start - now <= SOON_MS + 5000)) warned.add(w.hex);
-    }
-    if (warned.size) return { ...s, state: 'soon', warned };
+  // A match can arrive late, or return after a gap, even after the flight check said Clear.
+  for (const hex of matches) {
+    const member = recent.get(hex);
+    if (member) return { state: 'hold', checking: true, until: member.until, group: member.group, match: member.w, next: s.next, recent, warned };
   }
-  return s;
+  return { ...s, state: drift ? 'soon' : s.state, recent, warned };
 }
