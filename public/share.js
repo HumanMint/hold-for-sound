@@ -57,11 +57,12 @@ async function post(text, off) {
 
 // The page's events are followed from the start, so that a session knows the set and the banner it
 // begins with. Until the switch is on nothing is kept of them but the last of each.
-const core = createShare({ post, id: () => grant.id, announce: (id) => {
-  send('hfs:share', { id, token: id ? grant?.token : null });
+const core = createShare({ post, id: () => grant.id, announce: (id, since) => {
+  send('hfs:share', { id, since, token: id ? grant?.token : null });
   if (!id) { revoke(grant); grant = null; }
 }, changed: () => { starting = false; waiting = ''; change++; stored(false); show(); }, trimmed: () => show() });
-for (const name of ['update', 'status', 'tune', 'heard']) document.addEventListener(`hfs:${name}`, (e) => core[name](e.detail));
+for (const name of ['update', 'status', 'tune']) document.addEventListener(`hfs:${name}`, (e) => core[name](e.detail));
+document.addEventListener('hfs:measurement', (e) => core.heard(e.detail));
 let show = () => {};
 
 // `retry`: this start comes from the remembered choice (on load, or again after a refusal), how many

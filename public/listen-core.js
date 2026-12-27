@@ -11,7 +11,9 @@
 //                         `hfs:heard` (app.js describes it). It changes nothing here.
 //   core.update(detail) → true if this is another set or environment than the last. Every `hfs:update`.
 //   core.begin(kind, sampleRate)    start listening to 'mic' or 'demo'        core.stop()
-//   core.hear(pcm, endMs) → the spectrogram columns that audio completed
+//   core.hear(pcm, endMs, clipped, afterSwitch) → the spectrogram columns that audio completed.
+//                         afterSwitch is false for queued audio from before consent.
+//   core.share(since, submit)    start a separate detector at consent, or discard it with null
 //   core.forget()         throw away what was learned at this set
 //   core.again()          learn the background again (the microphone was moved)
 //   core.mute(on)         the browser says the microphone is muted, or is back
@@ -66,6 +68,7 @@ export function createCore({ load, save, send, clock = Date.now, changed = () =>
   let source = ''; // what is being listened to: '', 'mic' or 'demo'
   let rate = 0; // its sample rate
   let ear = null; // the engine, while listening
+  let sharing = null; // only for the current grant, never the detector used by the panel
   let muted = false; // the browser says the microphone is muted
   let forecast = createForecast();
   let wasStale = false; // the engine in use has been given no tracks, because flight data was old
@@ -140,6 +143,7 @@ export function createCore({ load, save, send, clock = Date.now, changed = () =>
   function newEar() {
     clearQuiet();
     if (source) (ear = createEar({ sampleRate: rate })).mute(muted);
+    newMeasurement();
     timing.clear();
     if (feed) timed();
     fitted = [];
@@ -164,7 +168,9 @@ export function createCore({ load, save, send, clock = Date.now, changed = () =>
     const old = stale();
     if (old && !wasStale && feed) {
       clearQuiet();
-      ear?.update({ at: clock(), tracks: [], trim: feed.trim ?? {}, floor: null });
+      const empty = { at: clock(), tracks: [], trim: feed.trim ?? {}, floor: null };
+      ear?.update(empty);
+      sharing?.ear?.update(empty);
       cut = true;
       gaps = [...gaps.filter(([, to]) => to >= clock() - 600_000), [clock(), Infinity]]; // the engine keeps 10 min
     }
@@ -180,6 +186,44 @@ export function createCore({ load, save, send, clock = Date.now, changed = () =>
   const guess = (o) => (guessed.get(o.hex) ?? []).some(([from, to]) => o.at >= from && o.at < to);
   // Whether a pass's sound reaches back before the flight data last came back: it may straddle a gap.
   const gap = (o) => (o.curve?.from ?? o.at) < back;
+
+  // A match can depend on the whole history of the input, even across relearning. Give
+  // each session its own engine, including its clip detector, passes and background.
+  function newMeasurement() {
+    if (!sharing) return;
+    if (sharing.ear) sharing.submit({ since: sharing.since, reset: true });
+    sharing.ear = source === 'mic' ? createEar({ sampleRate: rate, sharing: true }) : null;
+    sharing.ear?.mute(muted);
+    sharing.columns = [];
+    sharing.at = null;
+    sharing.clipping = false;
+    sharing.first = true;
+  }
+
+  function measure(pcm, end, clipped, old) {
+    const m = sharing;
+    if (!m?.ear) return;
+    const start = end - pcm.length * 1000 / rate;
+    // Drop a block straddling consent. The worklet's clip flag looks back one millisecond
+    // across blocks: when it can reach before consent, check the samples here instead.
+    if (!(start >= m.since)) return;
+    const columns = m.ear.push(pcm, end, m.first || start < m.since + 1 ? undefined : clipped);
+    m.first = false;
+    const status = m.ear.status();
+    if (status.clipping && !m.clipping) {
+      m.columns.length = 0;
+      m.submit({ since: m.since, reset: true });
+    }
+    m.clipping = !!status.clipping;
+    m.columns.push(...columns);
+    if (status.at == null || status.at === m.at) return;
+    m.at = status.at;
+    const second = m.columns.splice(0, m.columns.findLastIndex((col) => col.at <= m.at) + 1);
+    const observations = m.ear.observations().map((o) => ({
+      ...o, stale: old || gap(o) || undefined, lost: guess(o) || undefined,
+    }));
+    m.submit({ since: m.since, rate, status, columns: second, observations, stale: old });
+  }
   // Whether a curve's tones were heard while the flight data was old or its aircraft's track was an
   // estimate: then the track it was measured against was not the feed's.
   const unsure = (c) => [...gaps, ...(guessed.get(c.hex) ?? [])].some(([from, to]) => c.from < to && c.to >= from);
@@ -255,6 +299,7 @@ export function createCore({ load, save, send, clock = Date.now, changed = () =>
       forecast.update(feed);
       if (!gate()) {
         ear?.update(feed);
+        sharing?.ear?.update(feed);
         if (lasting.size) tell();
         // Only the background check may remember a window that went while the slider moved.
         else if (guarded.size) unheard(guarded, feed.windows ?? [], clock());
@@ -268,7 +313,10 @@ export function createCore({ load, save, send, clock = Date.now, changed = () =>
       if (kind === 'demo') real = { own };
       afresh();
       wasStale = stale();
-      if (!wasStale) ear.update(feed);
+      if (!wasStale) {
+        ear.update(feed);
+        sharing?.ear?.update(feed);
+      }
       sync(kind === 'demo'); // the page must know a demo has begun even when it has nothing to say yet
     },
 
@@ -281,8 +329,15 @@ export function createCore({ load, save, send, clock = Date.now, changed = () =>
       sync(demo);
     },
 
-    hear(pcm, endMs, clipped) {
+    share(since, submit) {
+      sharing = Number.isFinite(since) ? { since, submit } : null;
+      newMeasurement();
+      if (!stale()) sharing?.ear?.update(feed);
+    },
+
+    hear(pcm, endMs, clipped, afterSwitch = true) {
       const old = gate();
+      if (afterSwitch) measure(pcm, endMs, clipped, old);
       const columns = ear.push(pcm, endMs, source === 'demo' ? false : clipped);
       const s = ear.status();
       const w = ear.whole();
@@ -340,12 +395,22 @@ export function createCore({ load, save, send, clock = Date.now, changed = () =>
     again() {
       clearQuiet();
       ear.forget();
+      if (sharing?.ear) {
+        sharing.ear.forget();
+        sharing.columns.length = 0;
+        sharing.submit({ since: sharing.since, reset: true });
+      }
       changed();
     },
 
     // The browser's word on whether the microphone is muted. It outlives a change of engine.
     mute(on) {
       ear.mute((muted = on));
+      if (sharing?.ear) {
+        sharing.ear.mute(on);
+        sharing.columns.length = 0;
+        sharing.submit({ since: sharing.since, reset: true });
+      }
       clearQuiet(); // Its reset can redraw the panel before this call returns.
       changed();
     },
