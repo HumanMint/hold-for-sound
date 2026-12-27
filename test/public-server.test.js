@@ -89,6 +89,11 @@ test('public mode keeps the stats private, refuses unconsented uploads and bound
   assert.equal((await request('/other/../api/log', { 'cf-connecting-ip': '192.0.2.1' })).status, 429);
   assert.equal((await request('http://example.test/api/log')).status, 400);
   assert.equal((await request('/api/log', { 'cf-connecting-ip': '192.0.2.2' })).status, 200);
+  // Uploads use up their own minute, never the one flight data needs.
+  const uploader = { 'cf-connecting-ip': '192.0.2.3' };
+  for (let i = 0; i < 300; i++) await request('/api/log', uploader, 'POST');
+  assert.equal((await request('/api/log', uploader, 'POST')).status, 429);
+  assert.equal((await request('/api/aircraft?lat=33.938&lon=-118.440', uploader)).status, 200);
 });
 
 test('in public a browser keeps the files of the running release and nothing else, and they are the bytes that were hashed', async (t) => {
