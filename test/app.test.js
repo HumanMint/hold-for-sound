@@ -1436,12 +1436,35 @@ test('a returning match restores a dropped row during the check and on Clear', a
   }
 });
 
+for (const drag of [false, true]) {
+  test(drag ? 'dragging across stationary rows opens neither' : 'a release outside cannot redirect a later click', async (t) => {
+    const page = await open(t, { saved: saved(), answer: () => sky(pair(8, 10)) });
+    const [a, b] = page.$('upcoming').children;
+    function send(type, row) {
+      const e = Object.assign(new Event(type), { button: 0, detail: 1, isPrimary: true });
+      if (drag || type !== 'click') Object.assign(e, { pointerType: 'mouse', pointerId: 1 });
+      const target = row ? row.firstElementChild : page.$('.traffic');
+      target.closest = (s) => !row ? null : s === 'button' ? target : row;
+      Object.defineProperty(e, 'target', { value: target });
+      (type === 'click' ? page.$('.traffic') : page.doc).dispatchEvent(e);
+    }
+    send('pointerdown', a);
+    send('pointerup', drag ? b : null);
+    send('click', drag ? null : b);
+    assert.equal(a.firstElementChild.getAttribute('aria-expanded'), 'false');
+    assert.equal(b.firstElementChild.getAttribute('aria-expanded'), String(!drag));
+  });
+}
+
 for (const pointerType of ['mouse', 'touch', 'pen']) {
   test(`a ${pointerType} click follows the pressed row through a reorder and ignores a removed row`, async (t) => {
     let planes = pair(8, 10);
     const page = await open(t, { saved: saved(), answer: () => sky(planes) });
     const list = page.$('upcoming');
     const [first, second] = list.children;
+    for (const row of [first, second]) {
+      row.firstElementChild.getBoundingClientRect = () => ({ top: list.children.indexOf(row) * 60 });
+    }
     const press = (type, row, detail = 1) => {
       const e = Object.assign(new Event(type), { pointerType, pointerId: 3, button: 0, isPrimary: true, detail });
       row.firstElementChild.closest = (s) => s === 'button' ? row.firstElementChild : row;
@@ -1453,6 +1476,7 @@ for (const pointerType of ['mouse', 'touch', 'pen']) {
     planes = pair(12, 8);
     await page.tick(5);
     assert.equal(list.children[0], second);
+    press('pointerup', second);
     press('click', second);
     assert.equal(expanded(first), 'true');
     assert.equal(expanded(second), 'false');
@@ -1462,6 +1486,7 @@ for (const pointerType of ['mouse', 'touch', 'pen']) {
     planes[0] = jet(12, { track: 180 });
     await page.tick(8);
     assert.equal(list.children.length, 1);
+    press('pointerup', second);
     press('click', second);
     assert.equal(expanded(second), 'false');
     press('pointerdown', second);

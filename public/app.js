@@ -987,21 +987,34 @@ document.addEventListener('hfs:timing', (e) => (timing = { offsets: e.detail.off
 // Touch can deliver the click to the button now under the finger. Wait for the
 // native click (a scroll cancels it), but keep the original row, even if it moved.
 const buttonRow = (e) => e.target.closest('button')?.closest('li');
-let pressed;
+let pressed, released;
 document.addEventListener('pointerdown', (e) => {
-  if (e.isPrimary && e.button === 0) pressed = { id: e.pointerId, row: buttonRow(e) };
+  if (!e.isPrimary || e.button !== 0) return;
+  released = null;
+  const row = buttonRow(e);
+  pressed = row && { id: e.pointerId, row, box: row.firstElementChild.getBoundingClientRect() };
 }, true);
 document.addEventListener('pointercancel', (e) => {
   if (e.pointerId === pressed?.id) pressed = null;
-});
+}, true);
+document.addEventListener('pointerup', (e) => {
+  if (e.pointerId !== pressed?.id) return;
+  const { row, box } = pressed;
+  pressed = null;
+  // Even with implicit touch capture, dragging outside the original button is
+  // not a tap. If another row is there, the original must actually have moved.
+  if (e.clientX < box.left || e.clientX >= box.right || e.clientY < box.top || e.clientY >= box.bottom) return;
+  if (buttonRow(e) !== row && row.firstElementChild.getBoundingClientRect().top === box.top) return;
+  const tap = released = { id: e.pointerId, row };
+  setTimeout(() => { if (released === tap) released = null; }, 0);
+}, true);
 traffic.addEventListener('click', (e) => {
   let row = buttonRow(e); // keyboard and assistive activation name their own button
-  if (e.detail && (pressed || e.pointerType)) {
-    if (!pressed) return;
-    const { id, row: original } = pressed;
-    pressed = null;
-    if (e.pointerType && id !== e.pointerId) return;
-    row = original;
+  if (e.detail && (e.pointerType || (e.isTrusted && released))) {
+    const tap = released;
+    released = null;
+    if (!tap || (e.pointerType && tap.id !== e.pointerId)) return;
+    row = tap.row;
   }
   if (!listed.has(row)) return;
   const hex = row.dataset.hex;
