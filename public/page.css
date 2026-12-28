@@ -572,15 +572,11 @@ footer p { max-width: 72ch; }
   #awake { flex: none; }
 }
 
-/* Reserve the bar's position before it appears. Shorter layouts show both
-   headings, so keep just the live one over the scrolling chart. */
+/* The heading can stick only within the chart block. Reserve the bar's
+   position even before it appears. listen.js checks the combined height. */
 @media (min-width: 46rem) and (orientation: landscape) {
-  #listen > .say, #listen:not(:has(> .say:not([hidden]))) > h2 {
-    position: sticky;
-    top: calc(var(--top) + var(--bar));
-    z-index: 2;
-    background: var(--bg);
-  }
+  #listen .timeline > :is(h2, .say) { top: calc(var(--top) + var(--bar)); }
+  #listen .timeline > [data-sticky] { position: sticky; z-index: 2; background: var(--bg); }
 }
 
 /* On its side: two columns. The left is when (the status over the timeline), the right is who and
