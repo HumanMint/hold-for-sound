@@ -219,11 +219,9 @@ let ui = null; // its elements, once there is an address
 
 function build() {
   box.innerHTML = `
-    <div class="timeline">
-      <h2>Timeline</h2>
-      <div class="say" role="status"><p class="head"></p><p class="body"></p></div>
-      <div class="chart"><canvas role="img" aria-label="Timeline. Before now: what the microphone heard. After now: when each aircraft is predicted to be audible, and how loud. The list of aircraft gives the same as text."></canvas></div>
-    </div>
+    <h2>Timeline</h2>
+    <div class="say" role="status"><p class="head"></p><p class="body"></p></div>
+    <div class="chart"><canvas role="img" aria-label="Timeline. Before now: what the microphone heard. After now: when each aircraft is predicted to be audible, and how loud. The list of aircraft gives the same as text."></canvas></div>
     <ul class="key">
       <li class="mic"><i class="k-heard"></i>${pitchKey}</li>
       <li class="mic"><i class="k-level"></i>Heard loudness<span class="k-heard-as">, over background</span></li>
@@ -284,19 +282,6 @@ function build() {
   };
   ui.canvas.onpointermove = (e) => (ui.canvas.style.cursor = hit(e.offsetX * view.k, e.offsetY * view.k) ? 'pointer' : '');
 
-  // The bar and heading together must leave at least two thirds of the
-  // viewport free. Their rendered size includes text scaling and safe areas.
-  const title = $('h2');
-  function pinHeading() {
-    const heading = ui.say.hidden ? title : ui.say;
-    const top = parseFloat(getComputedStyle(heading).top);
-    const fits = top + heading.getBoundingClientRect().height <= document.documentElement.clientHeight / 3;
-    for (const el of [title, ui.say]) el.toggleAttribute('data-sticky', el === heading && fits);
-  }
-  const headings = new ResizeObserver(pinHeading);
-  headings.observe(title);
-  headings.observe(ui.say);
-  addEventListener('resize', pinHeading);
   new ResizeObserver(() => fit()).observe(ui.chart);
   new IntersectionObserver(([entry]) => ((onScreen = entry.isIntersecting), wake())).observe(ui.chart);
   document.fonts.ready.then(() => fit(true)); // the words on the canvas need the page's typeface
@@ -307,6 +292,7 @@ function build() {
 // A microphone can stop sending samples without a mute event. Retire its reading
 // when the banner does, even if no further flight update or sound arrives.
 let readingAlarm;
+let clipping = false;
 function reading(now) {
   clearTimeout(readingAlarm);
   const status = core.reading;
@@ -324,6 +310,11 @@ function show() {
   const status = reading(now);
   const holding = core.forecast.banner.at(-1)?.[1] === null;
   const [head, body] = problem ? PROBLEMS[problem] : source ? say({ status, name, stale: core.stale(), demo: source === 'demo', windows: feed.windows, now, holding }) : ['', ''];
+  const clipped = !!(source && !problem && status.clipping);
+  if (clipped !== clipping) {
+    clipping = clipped;
+    send('hfs:clipping', clipping);
+  }
   put(ui.head, head);
   put(ui.body, body);
   ui.say.hidden = !head;

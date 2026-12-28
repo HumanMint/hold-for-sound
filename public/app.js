@@ -99,6 +99,8 @@ document.addEventListener('hfs:share', (e) => {
 //               back by the next hfs:tune without it. hfs:update's `trim` and `learned` are the tuning
 //               in effect (`learned` is the floor, null for none), so listen.js can see what the page
 //               has and send again whenever that is not what it has learned.
+//   hfs:clipping from listen.js when the panel starts or stops warning of input clipping.
+//               detail: true or false. Repeated only on the slim bar.
 //   hfs:heard   from listen.js, once for each second of listening. detail: { demo, rate, status, columns,
 //               observations, stale }: the engine's status for that second (hear.js), the spectrogram
 //               columns it made in it (read them, never change them), and the passes it filed, each
@@ -465,6 +467,7 @@ function forget() {
 let banner = '';
 let told = ''; // the last hfs:status, as JSON
 const bar = $('bar');
+document.addEventListener('hfs:clipping', (e) => put(bar.querySelector('.clipping'), e.detail ? 'Input clipping' : ''));
 const setupStatus = $('setup-status');
 const readouts = [$('status'), bar, setupStatus];
 // `bound` marks a countdown that is a limit and not a promise ("or less"): the slim bar must say so too.

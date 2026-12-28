@@ -308,7 +308,7 @@ main { display: flex; flex-direction: column; gap: var(--gap); }
 
 /* Stay in the banner’s bottom padding, under the notes when they sit beside
    the readout. In a shallow fixed box only the side padding is safe. */
-:is(#status, #bar) .refresh:has(.failure:empty) { display: none; }
+#status .refresh:has(.failure:empty) { display: none; }
 #status .refresh {
   position: absolute;
   inset: auto 0 0;
@@ -351,7 +351,8 @@ main { display: flex; flex-direction: column; gap: var(--gap); }
   width: 0.75rem;
   font-size: 1rem;
 }
-#bar .refresh {
+#bar .marks {
+  align-items: center;
   container-type: inline-size;
   flex: 1 0 0;
   min-width: 0;
@@ -360,13 +361,30 @@ main { display: flex; flex-direction: column; gap: var(--gap); }
   flex-wrap: wrap;
   justify-content: flex-end;
 }
-#bar .refresh span {
+#bar .marks span {
   padding-inline: 0.4em;
   font: 700 min(var(--text-s), 4vw) / 1.25 var(--font-ui);
   background: var(--ink);
   color: var(--bg);
 }
-@container (width < 8rem) { #bar .failure { display: none; } }
+/* The opposite margin carries the clipping sign even when only the
+   refresh warning fits in words. Leave room for all three labels in a row. */
+#bar:has(.clipping:not(:empty))::after {
+  content: '!';
+  position: absolute;
+  right: calc(var(--right) - 1rem);
+  top: calc(var(--top) + 0.5rem);
+  width: 1rem;
+  font: 800 1.25rem / 2rem var(--font);
+  text-align: center;
+  background: var(--ink);
+  color: var(--bg);
+}
+#bar .marks span:empty { display: none; }
+#bar .marks .clipping { line-height: 2rem; }
+#bar .failure:not(:empty) ~ .clipping { margin-left: 0.5rem; }
+@container (width < 24rem) { #bar .failure:not(:empty) ~ .clipping { display: none; } }
+@container (width < 8rem) { #bar .failure, #bar .clipping { display: none; } }
 @container (width < 7rem) { #bar .age { display: none; } }
 
 .signal:has(#feed:empty):has(#awake:empty) { display: none; }
@@ -572,13 +590,6 @@ footer p { max-width: 72ch; }
      line. The reminder is kept whole, and the feed's is cut short if the two do not fit. */
   .signal { flex-wrap: nowrap; }
   #awake { flex: none; }
-}
-
-/* The heading can stick only within the chart block. Reserve the bar's
-   position even before it appears. listen.js checks the combined height. */
-@media (min-width: 46rem) and (orientation: landscape) {
-  #listen .timeline > :is(h2, .say) { top: calc(var(--top) + var(--bar)); }
-  #listen .timeline > [data-sticky] { position: sticky; z-index: 2; background: var(--bg); }
 }
 
 /* On its side: two columns. The left is when (the status over the timeline), the right is who and

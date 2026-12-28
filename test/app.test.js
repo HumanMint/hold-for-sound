@@ -1340,6 +1340,24 @@ test('a landing seen braking is still one when the runways come', async (t) => {
   assert.ok(tracks.every((w) => w.phase !== 'taking off from'), JSON.stringify(tracks.map((w) => w.phase)));
 });
 
+test('clipping appears only on the slim bar, independently of refresh and flight status', async (t) => {
+  let fail = false;
+  const page = await open(t, { saved: saved(), answer: () => fail ? new Response('', { status: 503 }) : sky([jet(0)]) });
+  const bar = page.$('bar');
+  const before = page.said();
+  await page.send('hfs:clipping', true);
+  assert.equal(bar.querySelector('.clipping').textContent, 'Input clipping');
+  assert.deepEqual(page.said(), before);
+  fail = true;
+  await page.tick(5);
+  assert.equal(bar.querySelector('.failure').textContent, 'Refresh failed');
+  assert.equal(bar.querySelector('.clipping').textContent, 'Input clipping');
+  assert.equal(page.$('setup-status').querySelector('.clipping').textContent, '');
+  await page.send('hfs:clipping', false);
+  assert.equal(bar.querySelector('.clipping').textContent, '');
+  assert.equal(bar.querySelector('.failure').textContent, 'Refresh failed');
+});
+
 for (const [word, ac] of [['Clear', []], ['Heads up', [jet(8)]], ['Hold', [jet(0)]]]) {
   test(`${word} shows a failed refresh on both readouts until success`, async (t) => {
     let fail = false;
