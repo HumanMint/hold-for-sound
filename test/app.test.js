@@ -1403,3 +1403,40 @@ test('a match follows an open row past confirmation until the last fresh millise
   await page.tick(2);
   assert.equal(row.querySelector('.sure').textContent, 'Not expected to be heard');
 });
+
+for (const pointerType of ['mouse', 'touch', 'pen']) {
+  test(`a ${pointerType} click follows the pressed row through a reorder and ignores a removed row`, async (t) => {
+    let planes = pair(8, 10);
+    const page = await open(t, { saved: saved(), answer: () => sky(planes) });
+    const list = page.$('upcoming');
+    const [first, second] = list.children;
+    const press = (type, row, detail = 1) => {
+      const e = Object.assign(new Event(type), { pointerType, pointerId: 3, button: 0, isPrimary: true, detail });
+      row.firstElementChild.closest = (s) => s === 'button' ? row.firstElementChild : row;
+      Object.defineProperty(e, 'target', { value: row.firstElementChild });
+      (type === 'click' ? page.$('.traffic') : page.doc).dispatchEvent(e);
+    };
+    const expanded = (row) => row.firstElementChild.getAttribute('aria-expanded');
+    press('pointerdown', first);
+    planes = pair(12, 8);
+    await page.tick(5);
+    assert.equal(list.children[0], second);
+    press('click', second);
+    assert.equal(expanded(first), 'true');
+    assert.equal(expanded(second), 'false');
+    press('click', first, 0);
+    assert.equal(expanded(first), 'false');
+    press('pointerdown', first);
+    planes[0] = jet(12, { track: 180 });
+    await page.tick(8);
+    assert.equal(list.children.length, 1);
+    press('click', second);
+    assert.equal(expanded(second), 'false');
+    press('pointerdown', second);
+    press('pointercancel', second);
+    press('click', second);
+    assert.equal(expanded(second), 'false');
+    press('click', second, 0);
+    assert.equal(expanded(second), 'true');
+  });
+}
