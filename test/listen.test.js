@@ -289,6 +289,16 @@ test('readings give A-weighted input, background and rise to a tenth of a decibe
   assert.deepEqual(levelLines({ ...ear.status(), clipping: true }), none);
 });
 
+test('a long check keeps the plain timeline name and its hit area inside the chart', () => {
+  const labels = labelSpace(254, 300, 40, 2);
+  const width = (text) => text.length * 16;
+  const name = 'WWA12345';
+  const flag = labels.flag(name, 'Still hearing', 115, width);
+  assert.deepEqual(flag, { text: name, x: 6, w: 128 });
+  assert.equal(labels.take(flag.x, 40, flag.w), flag.x);
+  assert.equal(labels.flag(name, 'Hold', 5, width).text, 'WWA12345 · Hold');
+});
+
 test('timeline labels stay whole and clear of other words and visible peaks', () => {
   const tablet = labelSpace(607, 287, 21, 1);
   assert.equal(tablet.take(246, 12.5, 61), 246);

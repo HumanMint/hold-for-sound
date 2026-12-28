@@ -648,10 +648,11 @@ function draw() {
     .sort((a, b) => b.chosen - a.chosen || Math.abs(a.at - t0) - Math.abs(b.at - t0))
     .map((s) => {
       const name = s.plane.lost ? `${s.plane.name} (estimate)` : s.plane.name;
-      const text = !old && cues.has(s.plane.hex) ? `${name} · ${cues.get(s.plane.hex)}` : name;
-      const w = widthOf(text, s.chosen ? 700 : 500);
-      const flip = s.x + w + 8 * k > W; // no room on the right: the name goes left of its pole
-      return { hex: s.plane.hex, chosen: s.chosen, s, text, x: flip ? s.x - w - 5 * k : s.x + 5 * k, w };
+      const measure = (text) => widthOf(text, s.chosen ? 700 : 500);
+      const plain = labels.flag(name, null, s.x, measure);
+      const cue = !old && cues.get(s.plane.hex);
+      const full = cue && labels.flag(name, cue, s.x, measure);
+      return { hex: s.plane.hex, chosen: s.chosen, s, ...plain, full };
     });
   // While listening they keep to the rows above the spectrogram's own labels, and clear of the demo's mark.
   if (source === 'demo') flags.unshift({ hex: '', x: 6 * k, w: widthOf('Demo sound', 700) + 6 * k });
@@ -662,7 +663,14 @@ function draw() {
     if (!f.s || !rowOf.has(f.hex)) continue;
     const y = pitch.y + rowOf.get(f.hex) * row + row / 2 + 2 * k;
     const colour = f.s.chosen ? paint.accent : old ? paint['ink-2'] : paint.ink;
-    const ink = lay(f.text, f.x, y, colour, f.s.chosen ? 700 : 500);
+    // Reserve rows by name alone. Add the check only where it leaves every other name room.
+    const full = f.full;
+    const room = full && !flags.some((other) => other !== f && rowOf.get(other.hex) === rowOf.get(f.hex)
+      && full.x < other.x + other.w + 10 * k && other.x < full.x + full.w + 10 * k);
+    const weight = f.s.chosen ? 700 : 500;
+    let ink = room && lay(full.text, full.x, y, colour, weight);
+    if (ink) Object.assign(f, full);
+    else ink = lay(f.text, f.x, y, colour, weight);
     if (!ink) continue;
     names.push(ink);
     c.globalAlpha = f.s.chosen ? 1 : 0.4;

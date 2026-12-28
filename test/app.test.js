@@ -1404,6 +1404,38 @@ test('a match follows an open row past confirmation until the last fresh millise
   assert.equal(row.querySelector('.sure').textContent, 'Not expected to be heard');
 });
 
+for (const [first, next, conflict] of [['FIRST', 'SECOND', true], ['FIRST', '', false], ['', 'SECOND', false]]) {
+  test(`a check follows a hex from "${first}" to "${next}" only without a conflicting flight`, async (t) => {
+    let plane = jet(0, { flight: first });
+    const page = await open(t, { saved: saved(), answer: () => sky([plane]) });
+    await page.send('hfs:select', { hex: plane.hex });
+    plane = jet(-7, { flight: next });
+    await page.tick(5);
+    assert.equal(page.said().what, 'Checking flight data');
+    assert.deepEqual(latest(page, 'status').cues, conflict ? [] : [[plane.hex, 'Checking']]);
+    const row = page.$('upcoming').children[0];
+    assert.equal(row.querySelector('.sure').textContent, conflict ? 'Not expected to be heard' : 'Checking flight data');
+  });
+}
+
+test('a returning match restores a dropped row during the check and on Clear', async (t) => {
+  let km = 0;
+  const page = await open(t, { saved: saved(), answer: () => sky([jet(km)]) });
+  km = -7;
+  await page.tick(16);
+  const rows = () => page.$('upcoming').children;
+  for (const cue of ['Still hearing', 'Mic hears']) {
+    assert.equal(rows().length, 0);
+    await match(page, 'aaa111');
+    assert.deepEqual(latest(page, 'status').cues, [['aaa111', cue]]);
+    assert.equal(rows().length, 1);
+    assert.equal(rows()[0].querySelector('.flight').textContent, 'TST1');
+    assert.equal(rows()[0].querySelector('.sure').textContent, cue);
+    assert.equal(rows()[0].querySelector('.when').textContent, '—');
+    await page.tick(9);
+  }
+});
+
 for (const pointerType of ['mouse', 'touch', 'pen']) {
   test(`a ${pointerType} click follows the pressed row through a reorder and ignores a removed row`, async (t) => {
     let planes = pair(8, 10);
