@@ -457,7 +457,8 @@ function forget() {
 let banner = '';
 let told = ''; // the last hfs:status, as JSON
 const bar = $('bar');
-const both = [$('status'), bar];
+const setupStatus = $('setup-status');
+const readouts = [$('status'), bar, setupStatus];
 // `bound` marks a countdown that is a limit and not a promise ("or less"): the slim bar must say so too.
 // While the runways are not known, every Clear says beside it what that leaves out.
 function show(state, word, count, what, then, { bound, hearing } = {}) {
@@ -466,15 +467,15 @@ function show(state, word, count, what, then, { bound, hearing } = {}) {
   // Only a failed request sets feedError. A pending request or a planned wait is silent.
   const failure = state && feedError ? 'Refresh failed' : '';
   const age = failure ? `Data ${Math.floor((Date.now() - lastData) / 1000)}s old` : '';
-  if (bar.className !== state) for (const el of both) el.className = state;
-  for (const el of both) {
+  setupStatus.hidden = false; // show() only runs once there is a set
+  if (bar.className !== state) for (const el of readouts) el.className = state;
+  for (const el of readouts) {
     el.toggleAttribute('data-stale', !state); // no state while watching means the data can't be trusted
     put(el.querySelector('.failure'), failure);
-    put(el.querySelector('.age'), age);
+    if (el !== setupStatus) put(el.querySelector('.age'), age);
     put(el.querySelector('.word'), word);
-    put(el.querySelector('.count'), count);
+    put(el.querySelector('.count'), el !== $('status') && count && bound ? `${count} or less` : count);
   }
-  put(bar.querySelector('.count'), count && bound ? `${count} or less` : count);
   $('status').toggleAttribute('data-hearing', !!hearing);
   bar.toggleAttribute('data-runways-unknown', !!blind);
   put(bar.querySelector('.note'), hearing && blind ? `${hearing}\n${blind}` : note);
@@ -482,7 +483,7 @@ function show(state, word, count, what, then, { bound, hearing } = {}) {
   put($('then'), then);
   document.title = `${word} ${count}`.trim() + (note && ` · ${note}`) + (failure && ` · ${failure}`);
   if (banner !== word && !approach?.repeat && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    for (const el of both) el.querySelector('.lamp').animate({ opacity: [1, 0.15, 1] }, { duration: 500, iterations: 3 });
+    for (const el of readouts) el.querySelector('.lamp').animate({ opacity: [1, 0.15, 1] }, { duration: 500, iterations: 3 });
   }
   banner = word;
 }

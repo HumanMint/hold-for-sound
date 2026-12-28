@@ -1440,3 +1440,35 @@ for (const pointerType of ['mouse', 'touch', 'pen']) {
     assert.equal(expanded(second), 'true');
   });
 }
+
+test('setup follows a new Hold, its countdown, a failed refresh and expiry while open', async (t) => {
+  let ac = [];
+  const page = await open(t, { saved: saved(), answer: () => ac ? sky(ac) : new Response('', { status: 503 }) });
+  page.$('change').dispatchEvent(new Event('click'));
+  const heading = page.$('setup-status');
+  function agrees(word) {
+    assert.ok(page.$('settings').open);
+    assert.equal(heading.hidden, false);
+    assert.equal(heading.className, page.said().state);
+    assert.equal(heading.querySelector('.word').textContent, word);
+    assert.equal(heading.querySelector('.count').textContent, page.said().bar);
+    assert.equal(heading.querySelector('.failure').textContent, page.$('status').querySelector('.failure').textContent);
+  }
+  agrees('Clear');
+  ac = [jet(0)];
+  await page.tick(5);
+  agrees('Hold');
+  const count = page.said().bar;
+  ac = null;
+  await page.tick(5);
+  agrees('Hold');
+  assert.notEqual(page.said().bar, count);
+  await page.tick(16);
+  agrees('No data');
+});
+
+test('setup has no readout before a set is watched', async (t) => {
+  const page = await open(t, { answer: () => sky() });
+  assert.ok(page.$('settings').open);
+  assert.equal(page.$('setup-status').querySelector('.word').textContent, '');
+});
