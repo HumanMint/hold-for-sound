@@ -443,6 +443,7 @@ function forget() {
   newest = ++turns; // whatever is still on its way was asked for before this
   held = weather = trusted = matched = approach = flight = null;
   lastData = every = 0;
+  clearPress();
   listed.clear();
   holding = false;
   anew = true;
@@ -509,7 +510,10 @@ addEventListener('resize', placeBar);
 
 const traffic = document.querySelector('.traffic');
 let scrolled = -Infinity;
-const scrolling = () => (scrolled = performance.now());
+function scrolling() {
+  scrolled = performance.now();
+  endPress();
+}
 addEventListener('scroll', scrolling, { passive: true });
 traffic.addEventListener('scroll', scrolling, { passive: true });
 
@@ -592,16 +596,18 @@ function list(el, items, now, reading, cues) {
     // moveBefore keeps keyboard focus on a row that changes place; browsers without it drop the focus.
     if (at !== li && li.isConnected && el.moveBefore) el.moveBefore(li, at);
     else if (at !== li) el.insertBefore(li, at);
-    // The old description may have wrapped. Reserve its height while the slot is waiting.
-    if (w.inactive && w.hex !== selected) li.style.minHeight ||= `${li.getBoundingClientRect().height}px`;
-    else if (li.style.minHeight) li.style.minHeight = '';
-    const ac = w.inactive && !w.path ? {} : feed.get(w.hex) ?? known.get(w.hex)?.ac ?? {};
-    // A later blank report must not erase a reassignment during a long press.
-    if (pressed?.row === li && differentFlight(pressed.flight, ac.flight?.trim() || w.flight)) pressed.conflict = true;
-    listed.set(li, { w, ac });
-    fill(li, w, ac, now, cues.get(w.hex));
+    updateRow(li, w, now, cues);
   });
   for (const li of old.values()) li.remove();
+}
+
+function updateRow(li, w, now, cues) {
+  // The old description may have wrapped. Reserve its height while the slot is waiting.
+  if (w.inactive && w.hex !== selected) li.style.minHeight ||= `${li.getBoundingClientRect().height}px`;
+  else if (li.style.minHeight) li.style.minHeight = '';
+  const ac = w.inactive && !w.path ? {} : feed.get(w.hex) ?? known.get(w.hex)?.ac ?? {};
+  listed.set(li, { w, ac });
+  fill(li, w, ac, now, cues.get(w.hex));
 }
 
 // Marks a row as the selected aircraft, or not.
@@ -819,7 +825,7 @@ function render() {
   if (!state) {
     const restore = keepPlace(document.activeElement.closest('.traffic li'));
     for (const [li, { w, ac }] of listed) {
-      if (w.inactive && w.hex !== selected) {
+      if (!press && w.inactive && w.hex !== selected) {
         li.remove();
         listed.delete(li);
       } else fill(li, w, ac, null);
@@ -948,6 +954,13 @@ function render() {
   const restore = keepPlace(focused);
   // Retained rows belong to the display alone. They never count toward warnings or the log.
   const rows = upcoming(live, now, cues);
+  if (press) {
+    const current = new Map([...rows, ...taxiing].map((w) => [w.hex, w]));
+    for (const [li, { w }] of listed) {
+      updateRow(li, current.get(w.hex) ?? { hex: w.hex, flight: w.flight, inactive: true }, now, cues);
+    }
+    return;
+  }
   const reading = selected && [...listed.values()].some(({ w }) => w.hex === selected);
   put(traffic.querySelector('h2'), rows.length > live.length ? 'Aircraft' : "Aircraft you'll hear");
   listed.clear();
@@ -1004,49 +1017,51 @@ document.addEventListener('hfs:audibility', (e) => {
 });
 // How late the feed has been running here. Taken up at the next poll, which works the windows out again.
 document.addEventListener('hfs:timing', (e) => (timing = { offsets: e.detail.offsets ?? {}, lag: e.detail.lag ?? null }));
-// Both lists: an aircraft that will be heard, or one that is taxiing.
-// Touch can deliver the click to the button now under the finger. Wait for the
-// native click (a scroll cancels it), but keep the original row, even if it moved.
-const buttonRow = (e) => e.target.closest('button')?.closest('li');
-let pressed, released;
-document.addEventListener('pointerdown', (e) => {
+// Keep the two lists in place until the browser delivers its own click.
+// A compatibility click may arrive well after pointerup, with another id.
+let press;
+function clearPress() {
+  if (!press) return;
+  clearTimeout(press.limit);
+  clearTimeout(press.release);
+  for (const el of traffic.querySelectorAll('li, li button')) {
+    el.style.height = el.style.overflow = '';
+  }
+  press = null;
+}
+function endPress() {
+  if (!press) return;
+  clearPress();
+  render();
+}
+addEventListener('pointerdown', (e) => {
   if (!e.isPrimary || e.button !== 0) return;
-  released = null;
-  const row = buttonRow(e);
-  const w = listed.get(row)?.w;
-  pressed = w && { id: e.pointerId, row, hex: w.hex, flight: w.flight, box: row.firstElementChild.getBoundingClientRect() };
+  const w = listed.get(e.target.closest('li'))?.w;
+  if (!w) return endPress();
+  clearPress();
+  // A new description can wrap, moving the next button even without a reorder.
+  const boxes = [...traffic.querySelectorAll('li, li button')].map((el) => [el, el.getBoundingClientRect().height]);
+  for (const [el, height] of boxes) {
+    el.style.height = `${height}px`;
+    el.style.overflow = 'clip';
+  }
+  press = { hex: w.hex, flight: w.flight, limit: setTimeout(endPress, 2000) };
 }, true);
-document.addEventListener('pointercancel', (e) => {
-  if (e.pointerId === pressed?.id) pressed = null;
-}, true);
-document.addEventListener('pointerup', (e) => {
-  if (e.pointerId !== pressed?.id) return;
-  const tap = pressed;
-  const { row, box } = tap;
-  pressed = null;
-  // Even with implicit touch capture, dragging outside the original button is
-  // not a tap. If another row is there, the original must actually have moved.
-  if (e.clientX < box.left || e.clientX >= box.right || e.clientY < box.top || e.clientY >= box.bottom) return;
-  if (buttonRow(e) !== row && row.firstElementChild.getBoundingClientRect().top === box.top) return;
-  released = tap;
-  setTimeout(() => { if (released === tap) released = null; }, 0);
+document.addEventListener('pointercancel', endPress, true);
+document.addEventListener('pointerup', () => {
+  if (press && !press.release) press.release = setTimeout(endPress, 500);
 }, true);
 traffic.addEventListener('click', (e) => {
-  let row = buttonRow(e); // keyboard and assistive activation name their own button
-  if (e.detail && (e.pointerType || (e.isTrusted && released))) {
-    const tap = released;
-    released = null;
-    if (!tap || (e.pointerType && tap.id !== e.pointerId)) return;
-    row = tap.row;
-    // A row can live through a reassignment of its hex.
-    const w = listed.get(row)?.w;
-    if (tap.conflict || w?.hex !== tap.hex || differentFlight(tap.flight, w.flight)) return;
-  }
-  if (!listed.has(row)) return;
-  const hex = row.dataset.hex;
+  const row = e.target.closest('button')?.closest('li');
+  const hex = row?.dataset.hex;
+  if (!hex) return endPress();
+  const flight = feed.get(hex)?.flight?.trim() || listed.get(row)?.w.flight;
+  if (e.detail && press?.hex === hex && differentFlight(press.flight, flight)) return endPress();
   send('hfs:select', { hex: hex === selected ? null : hex });
 });
+document.addEventListener('click', endPress); // a drag can end outside the lists
 document.addEventListener('hfs:select', (e) => {
+  clearPress(); // selection itself redraws the lists
   selected = e.detail.hex;
   render(); // fills in the details of the row just opened
   // Beside the map the list scrolls inside its own box, so bring an aircraft picked on the map into view.
