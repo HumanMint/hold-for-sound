@@ -550,6 +550,17 @@ footer p { max-width: 72ch; }
   #awake { flex: none; }
 }
 
+/* Reserve the bar's position before it appears. Shorter layouts show both
+   headings, so keep just the live one over the scrolling chart. */
+@media (min-width: 46rem) and (orientation: landscape) {
+  #listen > .say, #listen:not(:has(> .say:not([hidden]))) > h2 {
+    position: sticky;
+    top: calc(var(--top) + var(--bar));
+    z-index: 2;
+    background: var(--bg);
+  }
+}
+
 /* On its side: two columns. The left is when (the status over the timeline), the right is who and
    where (the map over the list). The status is stacked as it is on a phone, so the countdown is as
    large as the column allows. */
@@ -569,8 +580,6 @@ footer p { max-width: 72ch; }
   #count { font-size: var(--text-count); margin-top: 0.06em; }
   @container (height < 12.4rem) { .notes { --lines: 3; } } /* large text: the readout is at its smallest here */
   #listen { --fold: var(--r2); }
-  /* Reserve the bar's position even before it appears. The chart scrolls under its heading. */
-  #listen > :is(h2, .say) { position: sticky; top: calc(var(--top) + var(--bar)); z-index: 2; background: var(--bg); }
   /* The caption is one column wide here, so the screen reminder gets a line of its own above the feed's. */
   main:has(#awake[data-warn]) { --cap: calc(var(--line-s) * 2); }
 }
