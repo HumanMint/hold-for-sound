@@ -31,6 +31,7 @@ const CONSENT = 'Audio is not recorded or sent.';
 // What the panel knows and decides is in listen-core.js: the set it is at, the engine, what was
 // heard and learned, and what the page is told. This file is the page around it.
 const send = (name, detail) => document.dispatchEvent(new CustomEvent(name, { detail }));
+let cues = new Map();
 let quiet = null; // hfs:status `notHeard`
 const core = createCore({
   load() {
@@ -643,10 +644,11 @@ function draw() {
 
   // Names, each on a pole standing on the loudest moment of its aircraft's pass.
   const flags = shapes
-    .filter((s) => (s.loud && s.peaked) || s.chosen || tones.has(s.plane.hex))
+    .filter((s) => (!old && cues.has(s.plane.hex)) || (s.loud && s.peaked) || s.chosen || tones.has(s.plane.hex))
     .sort((a, b) => b.chosen - a.chosen || Math.abs(a.at - t0) - Math.abs(b.at - t0))
     .map((s) => {
-      const text = s.plane.lost ? `${s.plane.name} (estimate)` : s.plane.name;
+      const name = s.plane.lost ? `${s.plane.name} (estimate)` : s.plane.name;
+      const text = !old && cues.has(s.plane.hex) ? `${name} · ${cues.get(s.plane.hex)}` : name;
       const w = widthOf(text, s.chosen ? 700 : 500);
       const flip = s.x + w + 8 * k > W; // no room on the right: the name goes left of its pole
       return { hex: s.plane.hex, chosen: s.chosen, s, text, x: flip ? s.x - w - 5 * k : s.x + 5 * k, w };
@@ -774,6 +776,7 @@ document.addEventListener('hfs:select', (e) => {
   tick();
 });
 document.addEventListener('hfs:status', (e) => {
+  cues = new Map(e.detail.cues);
   quiet = e.detail.notHeard ?? null; // a helicopter not heard puts no hold on the rail ahead
   core.forecast.hold(e.detail.state === 'hold', Date.now());
   if (core.ear) show(); // A Hold can start or finish between readings.

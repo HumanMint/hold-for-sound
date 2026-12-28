@@ -340,19 +340,20 @@ export function audibleIn(ms, quiet) {
 // taxiing whose position is too old to draw. Those are named, and the map says there is nothing, in
 // range or to hear, only while the banner is clear and counts none. Without the runways (`site`), that
 // leaves out takeoffs, and says so.
-export function wording(craft, coming, { windows, taxiing, site }, banner, now) {
+export function wording(craft, coming, { windows, taxiing, site }, banner, now, named = []) {
   const placed = new Set(craft.map((c) => c.hex));
   const name = (w) => w.flight || w.hex;
   const unplaced = (w) => !placed.has(w.hex);
   const lost = windows.filter((w) => w.end > now && unplaced(w));
   const names = [...new Set([...lost, ...taxiing.filter(unplaced)].map(name))];
   const heard = [...coming, ...lost.map((w) => `${name(w)}, no position, ${w.unsure ? 'may still be audible' : w.start <= now ? 'audible now' : 'still due'}`)];
-  const none = banner === 'clear' && !names.length;
+  const none = banner === 'clear' && !names.length && !named.length;
   const blind = banner === 'clear' && !site.runways && 'Takeoffs not predicted.';
   return {
     notice: craft.length ? '' : names.length ? `No position: ${names.slice(0, 3).join(', ')}${names.length > 3 ? ' and more' : ''}.` : none ? ['No aircraft in range.', blind].filter(Boolean).join(' ') : '',
     says: [
       (craft.length || none) && `${craft.length} aircraft in range.`,
+      ...named,
       heard.length && `Predicted to be heard: ${heard.join('; ')}.`,
       taxiing.length && `May take off: ${taxiing.map(name).join(', ')}.`,
       none && !heard.length && !taxiing.length && 'None predicted to be heard.',

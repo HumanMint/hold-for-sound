@@ -425,3 +425,10 @@ test('the map never says there is nothing while the banner counts an aircraft it
   // One it does have a place for is told as before.
   assert.deepEqual(on([win()], [], 'hold', [{ hex: 'aaa111' }], ['TST1, 2.0 km N of the set, audible now']), { notice: '', says: '1 aircraft in range. Predicted to be heard: TST1, 2.0 km N of the set, audible now.' });
 });
+
+test('the map reads out a match on Clear without claiming nothing is expected', () => {
+  const note = 'TST1, no position, Mic hears.';
+  const result = wording([], [], { windows: [], taxiing: [], site: {} }, 'clear', 0, [note]);
+  assert.equal(result.notice, '');
+  assert.equal(result.says, note + ' Takeoffs not predicted.');
+});

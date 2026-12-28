@@ -87,7 +87,9 @@ document.addEventListener('hfs:share', (e) => {
 //               `unsure` the hex of an aircraft lost while still due (null for none). Sent again when
 //               any of it changes. `notHeard` is the hex of a current helicopter downgraded by the
 //               microphone (null for none); the state remains heads up, and the map and timeline
-//               show no hold for it either. `flight` is the independent forecast for sharing,
+//               show no hold for it either. `cues` pairs aircraft hexes with the banner's words when a
+//               window alone cannot explain a Hold or a match on Clear. Display only.
+//               `flight` is the independent forecast for sharing,
 //               before microphone timing, quiet evidence or matches. Its recent deadlines stay local.
 //   hfs:select  from anyone. detail: { hex } or { hex: null }. Everyone highlights that aircraft.
 //   hfs:tune    from listen.js. detail: { floor, trim, early, demo }: what the microphone has learned
@@ -538,7 +540,7 @@ function keepPlace(focused) {
 
 // Keep the slot through a brief correction at the end of a pass. The time and level go at once.
 const ROW_GRACE_MS = 2000;
-function upcoming(live, now) {
+function upcoming(live, now, cues) {
   const rows = [...live];
   const active = new Set([...live, ...taxiing].map((w) => w.hex));
   for (const { w } of listed.values()) {
@@ -547,7 +549,7 @@ function upcoming(live, now) {
     // Open rows last until dismissed. A closed row gets one grace period, never renewed by a redraw.
     const open = hex === selected;
     const removeAt = open ? 0 : w.removeAt ?? (w.start == null ? 0 : now + ROW_GRACE_MS);
-    if (!open && now >= removeAt) continue;
+    if (!open && !cues.has(hex) && now >= removeAt) continue;
     const track = update.tracks.find((a) => a.hex === hex && !a.lost);
     rows.push({ hex, t, desc, category, ...track, flight: track?.flight || flight, inactive: true, removeAt });
   }
@@ -556,7 +558,7 @@ function upcoming(live, now) {
 
 // One row per aircraft. A row is kept from one second to the next and only moved or changed when it
 // has to be, so the one under the pointer or holding keyboard focus doesn't jump.
-function list(el, items, now, reading) {
+function list(el, items, now, reading, cues) {
   const old = new Map([...el.children].map((li) => [li.dataset.hex, li]));
   // Keep the order under the reader. New rows follow those already on screen. Otherwise only
   // start times already past are tied. Sort a copy so the forecast keeps its own order.
@@ -580,7 +582,7 @@ function list(el, items, now, reading) {
     else if (li.style.minHeight) li.style.minHeight = '';
     const ac = w.inactive && !w.path ? {} : feed.get(w.hex) ?? known.get(w.hex)?.ac ?? {};
     listed.set(li, { w, ac });
-    fill(li, w, ac, now);
+    fill(li, w, ac, now, cues.get(w.hex));
   });
   for (const li of old.values()) li.remove();
 }
@@ -612,8 +614,10 @@ function facts(dl, pairs) {
   pairs.forEach(([, v], i) => put(dl.children[i].lastChild, v));
 }
 
-function fill(li, w, ac, now) {
+function fill(li, w, ac, now, cue) {
+  const note = cue === 'Checking' ? 'Checking flight data' : cue;
   const set = (name, text) => put(li.querySelector(`.${name}`), text);
+  const sure = (text) => set('sure', note ? `${note} · ${text}` : text);
   pick(li);
   const drives = engine({ t: ac.t ?? w.t, category: ac.category ?? w.category });
   const icon = li.querySelector('.engine');
@@ -629,7 +633,7 @@ function fill(li, w, ac, now) {
     set('when', '—');
     for (const name of ['lasts', 'loud']) set(name, '');
     set('doing', CLASS_NAME[w.category] ?? '');
-    set('sure', now == null ? '—' : w.path ? 'Not expected to be heard' : 'No current prediction');
+    set('sure', now == null ? '—' : note || (w.path ? 'Not expected to be heard' : 'No current prediction'));
     return;
   }
   if (now == null) {
@@ -646,7 +650,7 @@ function fill(li, w, ac, now) {
     set('when', 'Taxiing');
     set('lasts', 'no time yet');
     set('doing', [kind, `at ${w.airport}`, `likely runway ${w.runway}`].filter(Boolean).join(', '));
-    set('sure', 'if it takes off');
+    sure('if it takes off');
     return;
   }
   if (w.unsure) {
@@ -654,7 +658,7 @@ function fill(li, w, ac, now) {
     set('when', 'Lost');
     set('lasts', `${mmss(now - w.seenAt)} ago`);
     set('doing', [kind, 'may still be audible'].filter(Boolean).join(', '));
-    set('sure', 'no position');
+    sure('no position');
     return;
   }
   const lead = w.start - now;
@@ -662,7 +666,7 @@ function fill(li, w, ac, now) {
   set('when', w.notHeard ? 'Not heard' : lead <= 0 ? 'Now' : mmss(lead, Math.ceil));
   set('lasts', lead <= 0 ? `${mmss(w.end - now, Math.ceil)} left` : `for ${mmss(w.end - w.start)}`);
   set('doing', [kind, w.phase && `${w.phase} runway ${w.runway}`, where(w), w.lost && `contact lost ${mmss(now - w.seenAt)} ago`].filter(Boolean).join(', '));
-  set('sure', `${w.lost ? 'estimate, ' : ''}${confidence} confidence`);
+  sure(`${w.lost ? 'estimate, ' : ''}${confidence} confidence`);
 }
 
 // The next change can fall between two ticks. Use the first whole millisecond that meets each
@@ -744,6 +748,20 @@ function render() {
   const { until, checking, early } = timer;
   const { state, next, unsure, notHeard: quiet } = shown;
   const said = summary(shown, timer);
+  // Keep a check with the participants that actually started, never a later member
+  // of an overlapping group. A fresh match can outlast the check itself.
+  const cues = new Map();
+  if (state === 'hold') {
+    for (const [hex, member] of shown.group) {
+      if (member.w.start > member.at) continue;
+      if (shown.match?.hex === hex) cues.set(hex, 'Still hearing');
+      else if (checking) cues.set(hex, 'Checking');
+      else if (!shown.current?.members.includes(member.w)) cues.set(hex, 'Hold');
+    }
+  } else if (state === 'clear') {
+    for (const hex of matches) cues.set(hex, matched.demo ? 'Demo hears' : 'Mic hears');
+  }
+  said.cues = [...cues];
   said.flight = summary(forecast);
   if (forecast.state && forecast.state !== 'hold') {
     said.flight.deadlines = Array.from(forecast.recent, ([hex, m]) => [hex, m.until]);
@@ -891,15 +909,15 @@ function render() {
   const focused = document.activeElement.closest('.traffic li');
   const restore = keepPlace(focused);
   // Retained rows belong to the display alone. They never count toward warnings or the log.
-  const rows = upcoming(live, now);
+  const rows = upcoming(live, now, cues);
   const reading = selected && [...listed.values()].some(({ w }) => w.hex === selected);
   put(traffic.querySelector('h2'), rows.length > live.length ? 'Aircraft' : "Aircraft you'll hear");
   listed.clear();
-  list($('upcoming'), rows, now, reading || rows.length > live.length);
-  list($('ground'), taxiing, now, reading);
+  list($('upcoming'), rows, now, reading || rows.length > live.length, cues);
+  list($('ground'), taxiing, now, reading, cues);
   if (focused && !document.activeElement.closest('.traffic li')) document.querySelector(`.traffic li[data-hex="${focused.dataset.hex}"] button`)?.focus({ preventScroll: true });
   put($('none'), fast || taxi || !site.runways ? 'None predicted.' : `None in the next ${HORIZON_S / 60} minutes.`);
-  $('none').hidden = live.length > 0;
+  $('none').hidden = live.length > 0 || cues.size > 0;
   restore?.();
 }
 

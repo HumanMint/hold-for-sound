@@ -109,7 +109,7 @@ test('an ended pass stays open through a feed outage, with no quiet claim, and c
   await page.send('hfs:select', { hex: row.dataset.hex });
   await page.advance(Math.ceil(latest(page, 'status').until) - page.now());
   assert.equal(list.children[0], row);
-  assert.equal(page.$('none').hidden, false);
+  assert.equal(page.$('none').hidden, true);
   assert.equal(page.said().state, 'hold', 'still checking the end');
   await page.tick(21);
   assert.equal(page.said().word, 'No data');
@@ -119,7 +119,7 @@ test('an ended pass stays open through a feed outage, with no quiet claim, and c
 });
 
 test('a brief gap in a pass clears the time but leaves the following row in place', async (t) => {
-  const page = await once(t, pair(0, 10));
+  const page = await once(t, pair(0, 10), { every: 60 });
   const list = page.$('upcoming');
   const [first, next] = list.children;
   first.getBoundingClientRect = () => ({ height: 117 });
@@ -146,6 +146,8 @@ test('a brief gap in a pass clears the time but leaves the following row in plac
   await page.tick(1);
   assert.equal(list.children[1], next);
   await page.tick(2);
+  assert.equal(first.querySelector('.sure').textContent, 'Checking flight data');
+  await page.tick(17);
   assert.equal(list.children.length, 1);
   assert.equal(list.children[0], next);
 });
@@ -699,13 +701,15 @@ test('the hold goes into checking at its end and stays until confirmation runs o
   checkState(page, 'hold', 'Hold');
   assert.equal(page.said().what, 'Checking flight data');
   assert.equal(page.$('upcoming').children[0].querySelector('.when').textContent, '—');
-  assert.equal(page.$('none').hidden, false);
+  assert.equal(page.$('none').hidden, true);
   await page.advance(3000);
-  assert.equal(page.$('upcoming').children.length, 0);
+  assert.equal(page.$('upcoming').children[0].querySelector('.sure').textContent, 'Checking flight data');
   await page.advance(16_999);
   checkState(page, 'hold', 'Hold');
   await page.advance(1);
   checkState(page, 'clear', 'Clear');
+  assert.equal(page.$('upcoming').children.length, 0);
+  assert.equal(page.$('none').hidden, false);
 });
 
 for (const every of [10, 30, 60]) {
@@ -1367,4 +1371,35 @@ test('a planned wait and a pending request are silent, a failed retry warns thro
   await page.tick(10);
   assert.equal(page.said().word, 'No data');
   assert.equal(page.$('status').querySelector('.failure').textContent, '');
+});
+
+test('a check names only its aircraft, even after the row grace period, then releases it', async (t) => {
+  const page = await once(t, pair(-4, 14), { every: 60 });
+  const [row, next] = page.$('upcoming').children;
+  await page.send('hfs:select', { hex: row.dataset.hex });
+  await page.advance(Math.ceil(latest(page, 'status').until) - page.now() + 3000);
+  assert.equal(page.said().what, 'Checking flight data');
+  assert.equal(row.querySelector('.sure').textContent, 'Checking flight data');
+  assert.match(next.querySelector('.sure').textContent, /confidence/);
+  assert.deepEqual(latest(page, 'status').cues, [['aaa111', 'Checking']]);
+  await page.tick(17);
+  assert.deepEqual(latest(page, 'status').cues, []);
+  assert.equal(row.querySelector('.sure').textContent, 'Not expected to be heard');
+});
+
+test('a match follows an open row past confirmation until the last fresh millisecond', async (t) => {
+  let km = -4.8;
+  const page = await open(t, { saved: saved(), answer: () => sky([jet(km)]) });
+  const row = page.$('upcoming').children[0];
+  await page.send('hfs:select', { hex: row.dataset.hex });
+  km = -7;
+  await page.advance(Math.ceil(latest(page, 'status').until) + 19_999 - page.now());
+  await match(page, 'aaa111');
+  assert.equal(row.querySelector('.sure').textContent, 'Still hearing');
+  await page.advance(1);
+  assert.equal(page.said().what, 'Mic hears TST1');
+  assert.deepEqual(latest(page, 'status').cues, [['aaa111', 'Mic hears']]);
+  assert.equal(row.querySelector('.sure').textContent, 'Mic hears');
+  await page.tick(2);
+  assert.equal(row.querySelector('.sure').textContent, 'Not expected to be heard');
 });
