@@ -553,6 +553,14 @@ function upcoming(live, now, cues) {
     if (!open && !cues.has(hex) && now >= removeAt) continue;
     const track = update.tracks.find((a) => a.hex === hex && !a.lost);
     rows.push({ hex, t, desc, category, ...track, flight: track?.flight || flight, inactive: true, removeAt });
+    active.add(hex);
+  }
+  // A microphone match can return after the prediction and its row have both gone.
+  for (const hex of cues.keys()) {
+    if (active.has(hex)) continue;
+    const track = update.tracks.find((a) => a.hex === hex && !a.lost);
+    const flight = track?.flight || matched?.names.get(hex) || trusted.group?.get(hex)?.w.flight;
+    rows.push({ hex, ...track, flight, inactive: true, removeAt: 0 });
   }
   return rows;
 }
@@ -752,15 +760,23 @@ function render() {
   // Keep a check with the participants that actually started, never a later member
   // of an overlapping group. A fresh match can outlast the check itself.
   const cues = new Map();
+  // A hex can be reassigned while a check is still running. An absent name alone
+  // tells us nothing, but never put a previous flight's check on a different one.
+  const conflict = (hex, name) => {
+    const current = feed.get(hex)?.flight?.trim();
+    return current && name && name !== hex && current !== name;
+  };
   if (state === 'hold') {
     for (const [hex, member] of shown.group) {
-      if (member.w.start > member.at) continue;
+      if (member.w.start > member.at || conflict(hex, member.w.flight)) continue;
       if (shown.match?.hex === hex) cues.set(hex, 'Still hearing');
       else if (checking) cues.set(hex, 'Checking');
       else if (!shown.current?.members.includes(member.w)) cues.set(hex, 'Hold');
     }
   } else if (state === 'clear') {
-    for (const hex of matches) cues.set(hex, matched.demo ? 'Demo hears' : 'Mic hears');
+    for (const hex of matches) {
+      if (!conflict(hex, matched.names.get(hex))) cues.set(hex, matched.demo ? 'Demo hears' : 'Mic hears');
+    }
   }
   said.cues = [...cues];
   said.flight = summary(forecast);

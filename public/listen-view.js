@@ -313,7 +313,17 @@ export function triedLines(status, name, most = 4) {
 export function labelSpace(width, bottom, row, scale) {
   const used = [];
   const pad = 3 * scale;
+  const leftEdge = (x, w) => Math.max(Math.ceil(pad), Math.min(Math.round(x), Math.floor(width - w - pad)));
   return {
+    // Keep the plain name if the check would push its plate off the chart.
+    // The hit area starts at the same clamped edge as the drawing.
+    flag(name, cue, pole, measure) {
+      const text = cue ? `${name} · ${cue}` : name;
+      const w = measure(text);
+      if (cue && w + Math.ceil(pad) + pad > width) return this.flag(name, null, pole, measure);
+      const x = pole + w + 8 * scale > width ? pole - w - 5 * scale : pole + 5 * scale;
+      return { text, x: leftEdge(x, w), w };
+    },
     peaks(line) {
       for (let i = 0; i < line.length; i++) {
         const [x, y] = line[i];
@@ -322,7 +332,7 @@ export function labelSpace(width, bottom, row, scale) {
       }
     },
     take(x, y, w) {
-      const left = Math.max(Math.ceil(pad), Math.min(Math.round(x), Math.floor(width - w - pad)));
+      const left = leftEdge(x, w);
       const top = Math.round(y - row / 2);
       if (left + w + pad > width || top < 0 || top + row > bottom) return null;
       if (used.some((p) => left - pad < p.right && left + w + pad > p.left && top < p.bottom && top + row > p.top)) return null;
