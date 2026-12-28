@@ -967,9 +967,28 @@ document.addEventListener('hfs:audibility', (e) => {
 // How late the feed has been running here. Taken up at the next poll, which works the windows out again.
 document.addEventListener('hfs:timing', (e) => (timing = { offsets: e.detail.offsets ?? {}, lag: e.detail.lag ?? null }));
 // Both lists: an aircraft that will be heard, or one that is taxiing.
+// Touch can deliver the click to the button now under the finger. Wait for the
+// native click (a scroll cancels it), but keep the original row, even if it moved.
+const buttonRow = (e) => e.target.closest('button')?.closest('li');
+let pressed;
+document.addEventListener('pointerdown', (e) => {
+  if (e.isPrimary && e.button === 0) pressed = { id: e.pointerId, row: buttonRow(e) };
+}, true);
+document.addEventListener('pointercancel', (e) => {
+  if (e.pointerId === pressed?.id) pressed = null;
+});
 traffic.addEventListener('click', (e) => {
-  const hex = e.target.closest('button')?.closest('li')?.dataset.hex; // the row itself, not its details
-  if (hex) send('hfs:select', { hex: hex === selected ? null : hex });
+  let row = buttonRow(e); // keyboard and assistive activation name their own button
+  if (e.detail && (pressed || e.pointerType)) {
+    if (!pressed) return;
+    const { id, row: original } = pressed;
+    pressed = null;
+    if (e.pointerType && id !== e.pointerId) return;
+    row = original;
+  }
+  if (!listed.has(row)) return;
+  const hex = row.dataset.hex;
+  send('hfs:select', { hex: hex === selected ? null : hex });
 });
 document.addEventListener('hfs:select', (e) => {
   selected = e.detail.hex;
