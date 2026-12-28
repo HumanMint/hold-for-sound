@@ -472,12 +472,12 @@ function show(state, word, count, what, then, { bound, hearing } = {}) {
   for (const el of readouts) {
     el.toggleAttribute('data-stale', !state); // no state while watching means the data can't be trusted
     put(el.querySelector('.failure'), failure);
-    if (el !== setupStatus) put(el.querySelector('.age'), age);
+    put(el.querySelector('.age'), age);
+    if (el !== $('status')) put(el.querySelector('.note'), hearing && blind ? `${hearing}\n${blind}` : note);
     put(el.querySelector('.word'), word);
     put(el.querySelector('.count'), el !== $('status') && count && bound ? `${count} or less` : count);
   }
   bar.toggleAttribute('data-runways-unknown', !!blind);
-  put(bar.querySelector('.note'), hearing && blind ? `${hearing}\n${blind}` : note);
   put($('what'), note || what);
   put($('then'), then);
   document.title = `${word} ${count}`.trim() + (note && ` · ${note}`) + (failure && ` · ${failure}`);
