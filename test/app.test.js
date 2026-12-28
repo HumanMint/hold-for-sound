@@ -1570,6 +1570,24 @@ test('a changed flight cancels its tap, while clicks with no known press use the
   assert.equal(b.firstElementChild.getAttribute('aria-expanded'), 'false');
 });
 
+test('a press that slides onto the next row opens neither, and the next tap or key works', async (t) => {
+  const page = await open(t, { saved: saved(), answer: () => sky(pair(8, 10)) });
+  const [a, b] = page.$('upcoming').children;
+  const send = gesture(page, 'touch');
+  const opened = () => [a, b].map((li) => li.firstElementChild.getAttribute('aria-expanded'));
+  send('pointerdown', a);
+  send('pointerup', a);
+  send('click', b);
+  assert.deepEqual(opened(), ['false', 'false']);
+  send('pointerdown', b);
+  send('pointerup', b);
+  send('click', b);
+  assert.deepEqual(opened(), ['false', 'true']);
+  send('pointerdown', b);
+  send('click', a, 0); // the keyboard, with a finger still down
+  assert.deepEqual(opened(), ['true', 'false']);
+});
+
 for (const end of ['pointercancel', 'scroll', 'release', 'timeout']) {
   test(`the list catches up on ${end} without a click`, async (t) => {
     let planes = pair(8, 10);

@@ -1059,7 +1059,8 @@ traffic.addEventListener('click', (e) => {
   const hex = row?.dataset.hex;
   if (!hex) return endPress();
   const flight = feed.get(hex)?.flight?.trim() || listed.get(row)?.w.flight;
-  if (e.detail && press?.hex === hex && differentFlight(press.flight, flight)) return endPress();
+  // A finger that slides over the edge between two rows can be given a click on the second.
+  if (e.detail && press && (press.hex !== hex || differentFlight(press.flight, flight))) return endPress();
   send('hfs:select', { hex: hex === selected ? null : hex });
 });
 document.addEventListener('click', endPress); // a drag can end outside the lists
