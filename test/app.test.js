@@ -1425,6 +1425,59 @@ for (const [first, next, conflict] of [['FIRST', 'SECOND', true], ['FIRST', '', 
   });
 }
 
+test('a check cannot return to a conflicting flight after its callsign goes missing', async (t) => {
+  let plane = jet(0, { flight: 'FIRST' });
+  const page = await open(t, { saved: saved(), answer: () => sky([plane]) });
+  await page.send('hfs:select', { hex: plane.hex });
+  for (const flight of ['SECOND', '']) {
+    plane = jet(-7, { flight });
+    await page.tick(5);
+    assert.equal(page.said().what, 'Checking flight data');
+    assert.deepEqual(latest(page, 'status').cues, []);
+    assert.equal(page.$('upcoming').children[0].querySelector('.sure').textContent, 'Not expected to be heard');
+  }
+  await page.tick(6);
+  await match(page, plane.hex);
+  assert.equal(page.said().what, 'Still hearing FIRST');
+  assert.deepEqual(latest(page, 'status').cues, []);
+  plane = jet(0, { flight: 'SECOND' });
+  await page.tick(4);
+  plane = jet(-7, { flight: 'SECOND' });
+  await page.tick(5);
+  assert.deepEqual(latest(page, 'status').cues, [[plane.hex, 'Checking']], 'a new check stands on its own');
+});
+
+test('a late match cannot carry a blocked check through its deadline onto Clear', async (t) => {
+  let plane = jet(0, { flight: 'FIRST' });
+  const page = await open(t, { saved: saved(), answer: () => sky([plane]) });
+  plane = jet(-7, { flight: 'SECOND' });
+  await page.tick(5);
+  plane = jet(-7, { flight: '' });
+  await page.tick(19);
+  await match(page, plane.hex);
+  await page.tick(1);
+  assert.equal(page.said().what, 'Mic hears FIRST');
+  assert.deepEqual(latest(page, 'status').cues, []);
+});
+
+test('a continuous microphone match cannot follow a reassigned hex through a blank callsign', async (t) => {
+  let flight = 'FIRST';
+  const page = await open(t, { saved: saved(), answer: () => sky([jet(-7, { flight })]) });
+  await match(page, 'aaa111');
+  assert.deepEqual(latest(page, 'status').cues, [['aaa111', 'Mic hears']]);
+  for (const name of ['SECOND', '']) {
+    flight = name;
+    await page.show(true);
+    await match(page, 'aaa111');
+    assert.deepEqual(latest(page, 'status').cues, []);
+  }
+  await match(page, null, 'level');
+  flight = 'SECOND';
+  await page.show(true);
+  await match(page, 'aaa111');
+  assert.deepEqual(latest(page, 'status').cues, [['aaa111', 'Mic hears']]);
+});
+
 test('a returning match restores a dropped row during the check and on Clear', async (t) => {
   let km = 0;
   const page = await open(t, { saved: saved(), answer: () => sky([jet(km)]) });

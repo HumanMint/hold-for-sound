@@ -276,7 +276,14 @@ document.addEventListener('hfs:heard', ({ detail: { status: s, stale, demo } }) 
   // The feed may have dropped a track that the listener can still name.
   const flight = (hex) => known.get(hex)?.ac.flight?.trim() || trusted?.recent?.get(hex)?.w.flight || before?.names.get(hex) || hex;
   const names = new Map(hexes.map((hex) => [hex, flight(hex)]));
-  matched = hexes.length ? { at: s.at, hexes, names, demo } : null;
+  const continuous = before && before.demo === demo && s?.at >= before.at && s.at - before.at <= MIC_FRESH_MS;
+  const identities = new Map();
+  for (const [hex, name] of names) {
+    const participant = trusted?.recent?.get(hex)?.group.get(hex);
+    const continuing = continuous && before.identities.get(hex);
+    identities.set(hex, continuing || { flight: name === hex ? '' : name, conflict: participant?.conflict && name === participant.flight });
+  }
+  matched = hexes.length ? { at: s.at, hexes, names, identities, demo } : null;
   // A match can come back between polls. Act on it immediately, just as when it stops.
   if (trusted?.match || (trusted?.state !== 'hold' && (before || matched))) render();
 });
@@ -609,6 +616,16 @@ function pick(li) {
 let feed = new Map();
 document.addEventListener('hfs:update', (e) => (feed = new Map(e.detail.aircraft.map((ac) => [ac.hex, ac]))));
 
+const differentFlight = (a, b) => a && b && a !== b;
+
+// Remember the first name and any disagreement for this participant only.
+// A blank report cannot undo a conflict. New passes and matches start clean.
+function followName(identity, hex, name) {
+  const current = feed.get(hex)?.flight?.trim();
+  identity.flight ||= name || current;
+  if (differentFlight(identity.flight, current)) identity.conflict = true;
+}
+
 // The details of an opened row, as labels and values. Kept in place while the labels stay the same,
 // so only a value that changed is touched.
 function facts(dl, pairs) {
@@ -761,22 +778,25 @@ function render() {
   // Keep a check with the participants that actually started, never a later member
   // of an overlapping group. A fresh match can outlast the check itself.
   const cues = new Map();
-  // A hex can be reassigned while a check is still running. An absent name alone
-  // tells us nothing, but never put a previous flight's check on a different one.
-  const conflict = (hex, name) => {
-    const current = feed.get(hex)?.flight?.trim();
-    return current && name && name !== hex && current !== name;
-  };
+  // A check can resume on a later match. Follow its participants even
+  // between checks, without changing their predictions or their deadlines.
+  const groups = new Set();
+  if (shown.group) groups.add(shown.group);
+  for (const { group } of shown.recent?.values() ?? []) groups.add(group);
+  for (const group of groups) {
+    for (const [hex, member] of group) followName(member, hex, member.w.flight);
+  }
+  for (const [hex, identity] of matched?.identities ?? []) followName(identity, hex);
   if (state === 'hold') {
     for (const [hex, member] of shown.group) {
-      if (member.w.start > member.at || conflict(hex, member.w.flight)) continue;
+      if (member.w.start > member.at || member.conflict) continue;
       if (shown.match?.hex === hex) cues.set(hex, 'Still hearing');
       else if (checking) cues.set(hex, 'Checking');
       else if (!shown.current?.members.includes(member.w)) cues.set(hex, 'Hold');
     }
   } else if (state === 'clear') {
     for (const hex of matches) {
-      if (!conflict(hex, matched.names.get(hex))) cues.set(hex, matched.demo ? 'Demo hears' : 'Mic hears');
+      if (!matched.identities.get(hex).conflict) cues.set(hex, matched.demo ? 'Demo hears' : 'Mic hears');
     }
   }
   said.cues = [...cues];
@@ -988,7 +1008,6 @@ document.addEventListener('hfs:timing', (e) => (timing = { offsets: e.detail.off
 // Touch can deliver the click to the button now under the finger. Wait for the
 // native click (a scroll cancels it), but keep the original row, even if it moved.
 const buttonRow = (e) => e.target.closest('button')?.closest('li');
-const differentFlight = (a, b) => a && b && a !== b;
 let pressed, released;
 document.addEventListener('pointerdown', (e) => {
   if (!e.isPrimary || e.button !== 0) return;
