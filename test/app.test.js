@@ -1328,3 +1328,43 @@ test('a landing seen braking is still one when the runways come', async (t) => {
   assert.deepEqual(JSON.parse(page.store.get('hfs')).site.runways, [RUNWAY]);
   assert.ok(tracks.every((w) => w.phase !== 'taking off from'), JSON.stringify(tracks.map((w) => w.phase)));
 });
+
+for (const [word, ac] of [['Clear', []], ['Heads up', [jet(8)]], ['Hold', [jet(0)]]]) {
+  test(`${word} shows a failed refresh on both readouts until success`, async (t) => {
+    let fail = false;
+    const page = await open(t, { saved: saved(), answer: () => fail ? new Response('', { status: 503 }) : sky(ac) });
+    const warning = (age) => {
+      assert.equal(page.said().word, word);
+      for (const id of ['status', 'bar']) {
+        assert.equal(page.$(id).querySelector('.failure').textContent, age ? 'Refresh failed' : '');
+        assert.equal(page.$(id).querySelector('.age').textContent, age);
+      }
+      assert.equal(page.said().title.includes('Refresh failed'), !!age);
+    };
+    fail = true;
+    await page.tick(5);
+    warning('Data 5s old');
+    await page.tick(2);
+    warning('Data 7s old');
+    fail = false;
+    await page.tick(3);
+    warning('');
+  });
+}
+
+test('a planned wait and a pending request are silent, a failed retry warns through checking until expiry', async (t) => {
+  let reject;
+  const page = await open(t, { saved: saved(), answer: () => reject ? new Promise((_, fail) => { reject = fail; }) : sky([jet(-4)], { left: 10, weather: {} }) });
+  reject = true;
+  await page.tick(5);
+  assert.equal(page.asked.length, 1);
+  await page.tick(6);
+  assert.equal(page.$('status').querySelector('.failure').textContent, '');
+  reject(new Error());
+  await page.settle();
+  assert.equal(page.said().what, 'Checking flight data');
+  assert.equal(page.$('bar').querySelector('.failure').textContent, 'Refresh failed');
+  await page.tick(10);
+  assert.equal(page.said().word, 'No data');
+  assert.equal(page.$('status').querySelector('.failure').textContent, '');
+});

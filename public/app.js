@@ -461,18 +461,24 @@ const both = [$('status'), bar];
 function show(state, word, count, what, then, { bound, hearing } = {}) {
   const blind = state === 'clear' && !site.runways ? 'Takeoffs not predicted' : '';
   const note = [hearing, blind].filter(Boolean).join(' · ');
+  // Only a failed request sets feedError. A pending request or a planned wait is silent.
+  const failure = state && feedError ? 'Refresh failed' : '';
+  const age = failure ? `Data ${Math.floor((Date.now() - lastData) / 1000)}s old` : '';
   if (bar.className !== state) for (const el of both) el.className = state;
   for (const el of both) {
     el.toggleAttribute('data-stale', !state); // no state while watching means the data can't be trusted
+    put(el.querySelector('.failure'), failure);
+    put(el.querySelector('.age'), age);
     put(el.querySelector('.word'), word);
     put(el.querySelector('.count'), count);
   }
   put(bar.querySelector('.count'), count && bound ? `${count} or less` : count);
+  $('status').toggleAttribute('data-hearing', !!hearing);
   bar.toggleAttribute('data-runways-unknown', !!blind);
   put(bar.querySelector('.note'), hearing && blind ? `${hearing}\n${blind}` : note);
   put($('what'), note || what);
   put($('then'), then);
-  document.title = `${word} ${count}`.trim() + (note && ` · ${note}`);
+  document.title = `${word} ${count}`.trim() + (note && ` · ${note}`) + (failure && ` · ${failure}`);
   if (banner !== word && !approach?.repeat && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
     for (const el of both) el.querySelector('.lamp').animate({ opacity: [1, 0.15, 1] }, { duration: 500, iterations: 3 });
   }

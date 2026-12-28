@@ -148,6 +148,7 @@ main { display: flex; flex-direction: column; gap: var(--gap); }
    shape and the word change with the state, so it never rests on colour alone. Its type is sized
    from its own box (see theme.css), which is why it is a container. */
 #status {
+  position: relative;
   container-type: inline-size;
   display: flex;
   flex-wrap: wrap;
@@ -255,6 +256,37 @@ main { display: flex; flex-direction: column; gap: var(--gap); }
   @starting-style {
     #bar { opacity: 0; }
   }
+}
+
+/* Give a failed refresh its own stripe, outside the clamped notes. Move padding from
+   above to below the readout so it costs neither a line nor a change of height. */
+.refresh {
+  display: flex;
+  align-items: center;
+  gap: 0.6em;
+  padding-inline: 0.6em;
+  background: var(--ink);
+  color: var(--bg);
+  font: 700 min(var(--text-s), 5vw) / 1.25rem var(--font-ui);
+  white-space: nowrap;
+}
+.refresh:has(.failure:empty) { display: none; }
+.refresh::before { content: ''; width: 1.5em; height: 0.75em; background: repeating-linear-gradient(-45deg, currentColor 0 0.2em, transparent 0.2em 0.4em); }
+#status .refresh { position: absolute; inset: auto 0 0; }
+#status:has(.failure:not(:empty)) { padding-block: 0.5rem 1.625rem; }
+@media (min-width: 46rem) {
+  #status:has(.failure:not(:empty)) { padding-block: 0.25rem 1.5rem; }
+  #bar .refresh { margin-left: auto; line-height: 2rem; }
+}
+@media (min-width: 60rem) and (min-height: 40rem) and (orientation: landscape) {
+  #status:has(.failure:not(:empty)) { padding-block: 0.25rem 1.375rem; }
+}
+@media (max-width: 45.99rem) {
+  /* Even the longest match with the runway warning needs to fit the four lines. */
+  #status[data-hearing] #what { font-size: min(var(--text-l), var(--banner-unit) * 9.5); }
+  :root:has(#bar .failure:not(:empty)) { --bar: 4.5rem; }
+  #bar:has(.failure:not(:empty)) { padding-bottom: 1.5rem; }
+  #bar .refresh { position: absolute; inset: auto 0 0; padding-inline: var(--left); line-height: 1.5rem; }
 }
 
 .signal:has(#feed:empty):has(#awake:empty) { display: none; }
