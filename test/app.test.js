@@ -1496,84 +1496,83 @@ test('a returning match restores a dropped row during the check and on Clear', a
   }
 });
 
-for (const drag of [false, true]) {
-  test(drag ? 'dragging across stationary rows opens neither' : 'a release outside cannot redirect a later click', async (t) => {
-    const page = await open(t, { saved: saved(), answer: () => sky(pair(8, 10)) });
-    const [a, b] = page.$('upcoming').children;
-    function send(type, row) {
-      const e = Object.assign(new Event(type), { button: 0, detail: 1, isPrimary: true });
-      if (drag || type !== 'click') Object.assign(e, { pointerType: 'mouse', pointerId: 1 });
-      const target = row ? row.firstElementChild : page.$('.traffic');
-      target.closest = (s) => !row ? null : s === 'button' ? target : row;
-      Object.defineProperty(e, 'target', { value: target });
-      (type === 'click' ? page.$('.traffic') : page.doc).dispatchEvent(e);
-    }
-    send('pointerdown', a);
-    send('pointerup', drag ? b : null);
-    send('click', drag ? null : b);
-    assert.equal(a.firstElementChild.getAttribute('aria-expanded'), 'false');
-    assert.equal(b.firstElementChild.getAttribute('aria-expanded'), String(!drag));
-  });
+function gesture(page, pointerType = 'touch') {
+  return (type, row, detail = 1) => {
+    const e = Object.assign(new Event(type), { pointerType, button: 0, isPrimary: true, detail });
+    const target = row ? row.firstElementChild : page.$('.traffic');
+    target.closest = (s) => !row ? null : s === 'button' ? target : row;
+    Object.defineProperty(e, 'target', { value: target });
+    (type === 'click' ? page.$('.traffic') : type === 'pointerdown' ? page.win : page.doc).dispatchEvent(e);
+  };
 }
 
-for (const pointerType of ['mouse', 'touch', 'pen']) {
-  test(`a ${pointerType} click follows the pressed row through a reorder and ignores a removed row`, async (t) => {
+for (const type of ['mouse', 'touch', 'pen']) {
+  test(`a ${type} press keeps rows still and values live until the native click`, async (t) => {
     let planes = pair(8, 10);
     const page = await open(t, { saved: saved(), answer: () => sky(planes) });
     const list = page.$('upcoming');
     const [first, second] = list.children;
-    for (const row of [first, second]) {
-      row.firstElementChild.getBoundingClientRect = () => ({ top: list.children.indexOf(row) * 60 });
-    }
-    const press = (type, row, detail = 1) => {
-      const e = Object.assign(new Event(type), { pointerType, pointerId: 3, button: 0, isPrimary: true, detail });
-      row.firstElementChild.closest = (s) => s === 'button' ? row.firstElementChild : row;
-      Object.defineProperty(e, 'target', { value: row.firstElementChild });
-      (type === 'click' ? page.$('.traffic') : page.doc).dispatchEvent(e);
-    };
-    const expanded = (row) => row.firstElementChild.getAttribute('aria-expanded');
-    // The same list element can now belong to a different flight. Even
-    // a later report without a name cannot make that press safe again.
-    for (const blank of [false, true]) {
-      press('pointerdown', first);
-      planes = pair(12, 8);
-      planes[0].flight = 'SECOND';
-      await page.tick(5);
-      if (blank) {
-        planes[0].flight = '';
-        await page.tick(5);
-      }
-      assert.equal(list.children[0], second);
-      press('pointerup', second);
-      press('click', second);
-      assert.equal(expanded(first), 'false');
-      assert.equal(expanded(second), 'false');
-      planes = pair(8, 10);
-      await page.tick(5);
-    }
-    press('pointerdown', first);
+    const send = gesture(page, type);
+    send('pointerdown', first);
+    const when = first.querySelector('.when').textContent;
+    planes = [...pair(12, 8), jet(0, { hex: 'ccc333', flight: 'TST3' })];
+    await page.show(true);
+    assert.equal(page.said().word, 'Hold');
+    assert.notEqual(first.querySelector('.when').textContent, when);
+    assert.deepEqual(list.children.map(li => li.dataset.hex), ['aaa111', 'bbb222']);
+    send('pointerup', first);
+    await page.advance(400);
+    send('click', first);
+    assert.equal(first.firstElementChild.getAttribute('aria-expanded'), 'true');
+    assert.equal(second.firstElementChild.getAttribute('aria-expanded'), 'false');
+    assert.equal(list.children.length, 3);
+  });
+}
+
+test('a changed flight cancels its tap, while clicks with no known press use the native target', async (t) => {
+  let planes = pair(8, 10);
+  const page = await open(t, { saved: saved(), answer: () => sky(planes) });
+  const [a, b] = page.$('upcoming').children;
+  const send = gesture(page);
+  send('pointerdown', a);
+  planes = pair(12, 8);
+  planes[0].flight = 'OTHER';
+  await page.show(true);
+  send('pointerup', a);
+  send('click', a);
+  assert.equal(a.firstElementChild.getAttribute('aria-expanded'), 'false');
+  assert.equal(b.firstElementChild.getAttribute('aria-expanded'), 'false');
+  send('click', b);
+  assert.equal(b.firstElementChild.getAttribute('aria-expanded'), 'true');
+  send('click', b, 0);
+  assert.equal(b.firstElementChild.getAttribute('aria-expanded'), 'false');
+  send('pointerdown', b);
+  send('pointerup', a);
+  send('click', null); // a drag's common ancestor
+  assert.equal(b.firstElementChild.getAttribute('aria-expanded'), 'false');
+});
+
+for (const end of ['pointercancel', 'scroll', 'release', 'timeout']) {
+  test(`the list catches up on ${end} without a click`, async (t) => {
+    let planes = pair(8, 10);
+    const page = await open(t, { saved: saved(), answer: () => sky(planes) });
+    const list = page.$('upcoming');
+    const [a, b] = list.children;
+    const send = gesture(page);
+    send('pointerdown', a);
     planes = pair(12, 8);
-    await page.tick(5);
-    assert.equal(list.children[0], second);
-    press('pointerup', second);
-    press('click', second);
-    assert.equal(expanded(first), 'true');
-    assert.equal(expanded(second), 'false');
-    press('click', first, 0);
-    assert.equal(expanded(first), 'false');
-    press('pointerdown', first);
-    planes[0] = jet(12, { track: 180 });
-    await page.tick(8);
-    assert.equal(list.children.length, 1);
-    press('pointerup', second);
-    press('click', second);
-    assert.equal(expanded(second), 'false');
-    press('pointerdown', second);
-    press('pointercancel', second);
-    press('click', second);
-    assert.equal(expanded(second), 'false');
-    press('click', second, 0);
-    assert.equal(expanded(second), 'true');
+    await page.show(true);
+    assert.equal(list.children[0], a);
+    if (end === 'release') {
+      send('pointerup', a);
+      await page.advance(500);
+    } else if (end === 'timeout') {
+      await page.advance(1900);
+      send('pointerup', a);
+      await page.advance(100);
+    } else if (end === 'scroll') page.win.dispatchEvent(new Event('scroll'));
+    else send(end, a);
+    assert.equal(list.children[0], b);
   });
 }
 

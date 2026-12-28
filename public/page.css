@@ -407,6 +407,8 @@ h3 { font-size: var(--text-s); font-weight: 700; margin-top: 1.25rem; padding-bo
   border-left: 0.25rem solid transparent;
   cursor: pointer;
 }
+/* A changing value inside a button must not become a different click target. */
+.rows button * { pointer-events: none; }
 .rows button:focus-visible { outline-offset: -3px; }
 /* A row opens: a small chevron, turned over while it is open. */
 .rows button::after { content: ''; grid-area: cue; align-self: center; width: 0.5rem; height: 0.5rem; margin: 0 0.25rem 0.25rem 0; border: solid var(--ink-2); border-width: 0 2px 2px 0; transform: rotate(45deg); }
