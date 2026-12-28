@@ -45,6 +45,7 @@ const still = matchMedia('(prefers-reduced-motion: reduce)');
 
 let last = null; // the latest hfs:update
 let quiet = null; // a helicopter the microphone has not heard, from hfs:status: not drawn as a hold
+let cues = new Map();
 let banner = ''; // the page's status, from hfs:status: 'hold', 'soon', 'clear', or '' for none
 // The feed can be behind while requests still succeed, so freshness is judged by the data, not the poll.
 const staleMs = () => last.staleMs ?? STALE_MS;
@@ -93,7 +94,7 @@ const probe = $('.map-probe');
 const dot = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
 function readTheme() {
   const style = getComputedStyle(probe);
-  for (const name of ['panel', 'ink', 'ink-2', 'accent', 'clear', 'soon', 'hold', 'fill-soon', 'on-fill-soon', 'fill-hold', 'on-fill-hold']) {
+  for (const name of ['panel', 'ink', 'ink-2', 'accent', 'clear', 'soon', 'hold', 'fill-clear', 'on-fill-clear', 'fill-soon', 'on-fill-soon', 'fill-hold', 'on-fill-hold']) {
     probe.style.color = `var(--${name})`;
     theme[name] = style.color;
   }
@@ -181,8 +182,8 @@ function text(string, x, y, colour, font, align = 'center') {
 }
 
 const name = (c) => c.ac.flight?.trim() || c.hex; // the same name the list gives it
-const state = (c, now) => (!c.win || c.win.end <= now ? null : c.win.start <= now ? (c.hex === quiet ? 'soon' : 'hold') : c.win.start - now < SOON_MS ? 'soon' : 'later');
-const rank = (s) => ['hold', 'soon', 'later', null].indexOf(s);
+const state = (c, now) => cues.has(c.hex) ? banner : (!c.win || c.win.end <= now ? null : c.win.start <= now ? (c.hex === quiet ? 'soon' : 'hold') : c.win.start - now < SOON_MS ? 'soon' : 'later');
+const rank = (s) => ['hold', 'soon', 'clear', 'later', null].indexOf(s);
 
 // Where an aircraft is `t` seconds after the update: along its predicted path, or where it was reported
 // if it has none (parked, taxiing, or a position too old to extrapolate).
@@ -301,7 +302,7 @@ function draw() {
     const chosen = c.hex === selected;
     const path = shape(c, now);
     const runs = s ? heardOn(c.track.path, path, floor, real) : []; // the newest prediction's, placed on the line as drawn
-    const colour = s === 'hold' ? theme.hold : s === 'soon' ? theme.soon : theme.ink;
+    const colour = s && s !== 'later' ? theme[s] : theme.ink;
     const trail = trails.get(c.hex) ?? [];
     ctx.globalAlpha = 0.6;
     line((c.lost ? trail : [...trail, m]).map(at), 1, theme['ink-2']); // where it has actually been for the last minute
@@ -417,7 +418,12 @@ function draw() {
     const e = edge(p, w, h, 11);
     // Lined up but not yet rolling, or lost by the feed: the time is a guess, so it says so.
     const guess = c.lost || c.track?.phase === 'lined up on' ? '~' : '';
-    const when = s === 'hold' ? `${c.lost ? '~' : ''}${mmss(c.win.end - now, Math.ceil)} left` : s ? `in ${guess}${mmss(c.win.start - now, Math.ceil)}` : c.taxiing && !stale ? 'taxiing' : '';
+    const cue = !stale && cues.get(c.hex);
+    let time = c.taxiing && !stale ? 'taxiing' : '';
+    if (!stale && c.win?.end > now) {
+      time = c.win.start <= now && c.hex !== quiet ? `${c.lost ? '~' : ''}${mmss(c.win.end - now, Math.ceil)} left` : `in ${guess}${mmss(c.win.start - now, Math.ceil)}`;
+    }
+    const when = [cue, time].filter(Boolean).join(' · ');
     ctx.font = tagFont;
     const nameW = ctx.measureText(name(c)).width + (e.off ? 15 : 0);
     ctx.font = whenFont;
@@ -473,7 +479,7 @@ function draw() {
 
   labels.reverse(); // the soonest, and the selected one, are drawn last and so on top
   for (const { c, p, m, s, e, hex } of labels) {
-    const colour = stale ? theme['ink-2'] : s === 'hold' ? theme.hold : s === 'soon' ? theme.soon : theme.ink;
+    const colour = stale ? theme['ink-2'] : s && s !== 'later' ? theme[s] : theme.ink;
     const unsure = stale || c.lost; // drawn hollow and grey: this is not a reported position
     if (e.off) {
       if (!boxes.has(hex)) arrow(e.x, e.y, p, 7, colour, true); // no room for its label: the arrow alone
@@ -494,7 +500,7 @@ function draw() {
     if (!box) continue;
     l.mark.box = box;
     // Filled like the status banner once it is the banner's business: coming within a minute, or audible.
-    const lit = l.s === 'hold' || l.s === 'soon';
+    const lit = l.s === 'hold' || l.s === 'soon' || l.s === 'clear';
     const ink = lit ? theme[`on-fill-${l.s}`] : theme.ink;
     ctx.beginPath();
     ctx.roundRect(box.x, box.y, box.w, box.h, 3);
@@ -549,18 +555,24 @@ function words() {
     const feet = Math.round(m.alt / 0.3048 / 100) * 100;
     const where = c.ac.alt_baro === 'ground' || !(feet > 0) ? `On the ground, ${near(m)}` : `${near(m)}, ${feet.toLocaleString()} ft up`;
     const doing = c.track?.phase ? ` ${c.track.phase[0].toUpperCase()}${c.track.phase.slice(1)} runway ${c.track.runway}.` : '';
-    const note = stale ? ' Old position.' : s ? '' : c.taxiing ? ' May take off.' : ' Not expected to be heard.';
+    const cue = cues.get(c.hex);
+    const note = stale ? ' Old position.' : cue ? ` ${cue === 'Checking' ? 'Checking flight data' : cue}.` : s || c.taxiing ? '' : ' Not expected to be heard.';
+    const taxi = c.taxiing && !stale ? ' May take off.' : '';
     const lost = c.lost && !stale ? ` Estimate: contact lost ${mmss(now - c.track.seenAt)} ago.` : '';
-    caption = `${name(c)}${kind ? `, ${kind}` : ''}. ${where[0].toUpperCase()}${where.slice(1)}.${doing}${note}${lost}`;
+    caption = `${name(c)}${kind ? `, ${kind}` : ''}. ${where[0].toUpperCase()}${where.slice(1)}.${doing}${note}${taxi}${lost}`;
   }
   put($('.map-caption'), caption);
 
   const coming = craft
-    .filter((x) => state(x, now))
+    .filter((x) => x.win?.end > now && (!cues.has(x.hex) || x.win.start > now))
     .sort((a, b) => a.win.start - b.win.start)
     .slice(0, 6)
     .map((x) => `${name(x)}, ${far(drawn.get(x.hex) ?? x.at)}, ${audibleIn(x.win.start - now, x.hex === quiet)}${x.lost ? ' (estimate: contact lost)' : ''}`);
-  const say = wording(craft, coming, last, banner, now);
+  const named = Array.from(cues, ([hex, cue]) => {
+    const x = craft.find((c) => c.hex === hex);
+    return x ? `${name(x)}, ${far(drawn.get(hex) ?? x.at)}${x.lost ? ' (estimate: contact lost)' : ''}, ${cue}.` : `${hex}, no position, ${cue}.`;
+  });
+  const say = wording(craft, coming, last, banner, now, named);
   notice(last.dataAt === 0 ? 'No flight data for this location yet.' : stale ? `No flight data for ${mmss(now - (last.dataAt ?? last.at))}. Positions are old.` : say.notice);
   put(
     $('.map-says'),
@@ -746,6 +758,7 @@ function run() {
 document.addEventListener('visibilitychange', run);
 document.addEventListener('hfs:status', (e) => {
   banner = e.detail.state;
+  cues = new Map(e.detail.cues);
   quiet = e.detail.notHeard ?? null;
   draw();
   words();
