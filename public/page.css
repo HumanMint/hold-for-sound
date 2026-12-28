@@ -284,36 +284,68 @@ main { display: flex; flex-direction: column; gap: var(--gap); }
   }
 }
 
-/* Give a failed refresh its own stripe, outside the clamped notes. Move padding from
-   above to below the readout so it costs neither a line nor a change of height. */
-.refresh {
+/* Stay in the banner’s bottom padding, under the notes when they sit beside
+   the readout. In a shallow fixed box only the side padding is safe. */
+:is(#status, #bar) .refresh:has(.failure:empty) { display: none; }
+#status .refresh {
+  position: absolute;
+  inset: auto 0 0;
   display: flex;
   align-items: center;
   gap: 0.6em;
   padding-inline: 0.6em;
   background: var(--ink);
   color: var(--bg);
-  font: 700 min(var(--text-s), 5vw) / 1.25rem var(--font-ui);
+  font: 700 min(var(--text-s), 5vw) / 1.125rem var(--font-ui);
   white-space: nowrap;
+  border-radius: 0 0 var(--radius) var(--radius);
 }
-.refresh:has(.failure:empty) { display: none; }
-.refresh::before { content: ''; width: 1.5em; height: 0.75em; background: repeating-linear-gradient(-45deg, currentColor 0 0.2em, transparent 0.2em 0.4em); }
-#status .refresh { position: absolute; inset: auto 0 0; }
-#status:has(.failure:not(:empty)) { padding-block: 0.5rem 1.625rem; }
+#status .refresh::before, #bar:has(.failure:not(:empty))::before {
+  content: '';
+  width: 1.5em;
+  height: 0.75em;
+  background: repeating-linear-gradient(-45deg, currentColor 0 0.2em, transparent 0.2em 0.4em);
+}
 @media (min-width: 46rem) {
-  #status:has(.failure:not(:empty)) { padding-block: 0.25rem 1.5rem; }
-  #bar .refresh { margin-left: auto; line-height: 2rem; }
+  #status .refresh { left: auto; }
 }
-@media (min-width: 60rem) and (min-height: 40rem) and (orientation: landscape) {
-  #status:has(.failure:not(:empty)) { padding-block: 0.25rem 1.375rem; }
+@container (height < 16rem) {
+  #status .refresh {
+    inset: 0 auto 0 0;
+    writing-mode: vertical-rl;
+    transform: rotate(180deg);
+    font-size: min(var(--text-s), 6cqh);
+    border-radius: 0 var(--radius) var(--radius) 0;
+  }
+  #status .refresh::before { width: 0.75em; height: 1.5em; }
 }
-@media (max-width: 45.99rem) {
-  /* Even the longest match with the runway warning needs to fit the four lines. */
-  #status[data-hearing] #what { font-size: min(var(--text-l), var(--banner-unit) * 9.5); }
-  :root:has(#bar .failure:not(:empty)) { --bar: 4.5rem; }
-  #bar:has(.failure:not(:empty)) { padding-bottom: 1.5rem; }
-  #bar .refresh { position: absolute; inset: auto 0 0; padding-inline: var(--left); line-height: 1.5rem; }
+
+/* The stripe always fits in the slim bar's margin. Only use space left
+   after the note for words. Cancel the extra flex gap even at zero width. */
+#bar:has(.failure:not(:empty))::before {
+  position: absolute;
+  inset: var(--top) auto 0 0;
+  height: auto;
+  width: 0.75rem;
+  font-size: 1rem;
 }
+#bar .refresh {
+  container-type: inline-size;
+  flex: 1 0 0;
+  min-width: 0;
+  margin-left: -0.25em;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+#bar .refresh span {
+  padding-inline: 0.4em;
+  font: 700 min(var(--text-s), 4vw) / 1.25 var(--font-ui);
+  background: var(--ink);
+  color: var(--bg);
+}
+@container (width < 8rem) { #bar .failure { display: none; } }
+@container (width < 7rem) { #bar .age { display: none; } }
 
 .signal:has(#feed:empty):has(#awake:empty) { display: none; }
 #awake[data-warn] { color: var(--ink); font-weight: 700; } /* something the mixer has to do */
