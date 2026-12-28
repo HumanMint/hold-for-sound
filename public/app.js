@@ -476,7 +476,6 @@ function show(state, word, count, what, then, { bound, hearing } = {}) {
     put(el.querySelector('.word'), word);
     put(el.querySelector('.count'), el !== $('status') && count && bound ? `${count} or less` : count);
   }
-  $('status').toggleAttribute('data-hearing', !!hearing);
   bar.toggleAttribute('data-runways-unknown', !!blind);
   put(bar.querySelector('.note'), hearing && blind ? `${hearing}\n${blind}` : note);
   put($('what'), note || what);
