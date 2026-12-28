@@ -589,6 +589,8 @@ function list(el, items, now, reading, cues) {
     if (w.inactive && w.hex !== selected) li.style.minHeight ||= `${li.getBoundingClientRect().height}px`;
     else if (li.style.minHeight) li.style.minHeight = '';
     const ac = w.inactive && !w.path ? {} : feed.get(w.hex) ?? known.get(w.hex)?.ac ?? {};
+    // A later blank report must not erase a reassignment during a long press.
+    if (pressed?.row === li && differentFlight(pressed.flight, ac.flight?.trim() || w.flight)) pressed.conflict = true;
     listed.set(li, { w, ac });
     fill(li, w, ac, now, cues.get(w.hex));
   });
@@ -986,25 +988,28 @@ document.addEventListener('hfs:timing', (e) => (timing = { offsets: e.detail.off
 // Touch can deliver the click to the button now under the finger. Wait for the
 // native click (a scroll cancels it), but keep the original row, even if it moved.
 const buttonRow = (e) => e.target.closest('button')?.closest('li');
+const differentFlight = (a, b) => a && b && a !== b;
 let pressed, released;
 document.addEventListener('pointerdown', (e) => {
   if (!e.isPrimary || e.button !== 0) return;
   released = null;
   const row = buttonRow(e);
-  pressed = row && { id: e.pointerId, row, box: row.firstElementChild.getBoundingClientRect() };
+  const w = listed.get(row)?.w;
+  pressed = w && { id: e.pointerId, row, hex: w.hex, flight: w.flight, box: row.firstElementChild.getBoundingClientRect() };
 }, true);
 document.addEventListener('pointercancel', (e) => {
   if (e.pointerId === pressed?.id) pressed = null;
 }, true);
 document.addEventListener('pointerup', (e) => {
   if (e.pointerId !== pressed?.id) return;
-  const { row, box } = pressed;
+  const tap = pressed;
+  const { row, box } = tap;
   pressed = null;
   // Even with implicit touch capture, dragging outside the original button is
   // not a tap. If another row is there, the original must actually have moved.
   if (e.clientX < box.left || e.clientX >= box.right || e.clientY < box.top || e.clientY >= box.bottom) return;
   if (buttonRow(e) !== row && row.firstElementChild.getBoundingClientRect().top === box.top) return;
-  const tap = released = { id: e.pointerId, row };
+  released = tap;
   setTimeout(() => { if (released === tap) released = null; }, 0);
 }, true);
 traffic.addEventListener('click', (e) => {
@@ -1014,6 +1019,9 @@ traffic.addEventListener('click', (e) => {
     released = null;
     if (!tap || (e.pointerType && tap.id !== e.pointerId)) return;
     row = tap.row;
+    // A row can live through a reassignment of its hex.
+    const w = listed.get(row)?.w;
+    if (tap.conflict || w?.hex !== tap.hex || differentFlight(tap.flight, w.flight)) return;
   }
   if (!listed.has(row)) return;
   const hex = row.dataset.hex;

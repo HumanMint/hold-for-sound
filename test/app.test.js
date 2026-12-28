@@ -1479,6 +1479,25 @@ for (const pointerType of ['mouse', 'touch', 'pen']) {
       (type === 'click' ? page.$('.traffic') : page.doc).dispatchEvent(e);
     };
     const expanded = (row) => row.firstElementChild.getAttribute('aria-expanded');
+    // The same list element can now belong to a different flight. Even
+    // a later report without a name cannot make that press safe again.
+    for (const blank of [false, true]) {
+      press('pointerdown', first);
+      planes = pair(12, 8);
+      planes[0].flight = 'SECOND';
+      await page.tick(5);
+      if (blank) {
+        planes[0].flight = '';
+        await page.tick(5);
+      }
+      assert.equal(list.children[0], second);
+      press('pointerup', second);
+      press('click', second);
+      assert.equal(expanded(first), 'false');
+      assert.equal(expanded(second), 'false');
+      planes = pair(8, 10);
+      await page.tick(5);
+    }
     press('pointerdown', first);
     planes = pair(12, 8);
     await page.tick(5);
