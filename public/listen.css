@@ -12,22 +12,26 @@
    --fold the chart is --chart tall, and it is never less. --below is the space under the chart, and
    --heading: none drops the heading while there are words to head the panel instead, whose headline
    is then --title tall with a --rule under it. */
-#listen, #listen .timeline { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
-#listen .timeline { grid-template-rows: auto auto minmax(0, 1fr); }
-#listen .timeline::before { content: ''; grid-area: 1 / 1 / 4; height: var(--fold, 0); }
-#listen .timeline > * { grid-column: 1; }
+#listen { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); min-width: 0; }
+#listen::before { content: ''; grid-area: 1 / 1 / 4; height: var(--fold, 0); }
+#listen > * { grid-column: 1; }
 /* The space between parts belongs to the part further from the chart, so a hidden part takes its space with it. */
-#listen .timeline > :is(h2, .say) { margin-bottom: 0.75rem; }
-#listen > .timeline ~ * { margin-top: 0.75rem; }
-#listen .timeline > h2 { grid-row: 1; }
+#listen > :is(h2, .say) { margin-bottom: 0.75rem; }
+#listen > .chart ~ * { margin-top: 0.75rem; }
+#listen > h2 { grid-row: 1; }
 /* Whenever the panel has words of its own to head it: listening, the demo, or a microphone problem. */
-#listen .timeline:has(> .say:not([hidden])) > h2 { display: var(--heading, block); }
+#listen:has(> .say:not([hidden])) > h2 { display: var(--heading, block); }
 /* The words have room for a headline and the line or two after it (two, or what the page says with
    --say-lines) and are never taller: the chart under them must
    not move each time the words change. listen-view.js keeps them that short; any that still do not
    fit (large text) can be scrolled to. */
-#listen .timeline > .say { grid-row: 2; height: calc(var(--title, var(--text-l) * 1.2) + var(--text-m) * 1.5 * var(--say-lines, 2)); overflow-y: auto; }
-#listen .timeline > .chart { grid-row: 3; }
+#listen > .say { grid-row: 2; height: calc(var(--title, var(--text-l) * 1.2) + var(--text-m) * 1.5 * var(--say-lines, 2)); overflow-y: auto; }
+#listen > .chart { grid-row: 3; }
+#listen > .key { grid-row: 4; }
+#listen > .tried { grid-row: 5; }
+#listen > .about { grid-row: 6; }
+#listen > .controls { grid-row: 7; }
+#listen > .learned { grid-row: 8; }
 #listen [hidden] { display: none !important; }
 #listen p { max-width: 76ch; text-wrap: pretty; }
 #listen p:empty { display: none; }
