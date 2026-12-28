@@ -233,6 +233,7 @@ function once(t, planes, more) {
 const latest = (page, name) => page.events.findLast(([kind]) => kind === name)[1];
 
 function checkState(page, state, word) {
+  sameReadout(page);
   assert.equal(page.said().state, state);
   assert.equal(page.said().word, word);
   assert.equal(page.$('bar').className, state);
@@ -1069,6 +1070,7 @@ test('a tab hidden for 30 minutes stops asking and says Paused, and asks at once
   await page.tick(3600);
   assert.equal(page.asked.length, asked);
   assert.equal(page.said().title, 'Paused');
+  sameReadout(page);
   assert.ok(page.events.filter(([name]) => name === 'status').at(-1)[1].state === '' && page.events.findLast(([name]) => name === 'update')[1].dataAt === 0, 'on the map and the timeline too');
   page.events.length = 0;
   await page.show(true);
@@ -1112,6 +1114,10 @@ test('a taxi advisory under Clear has no amber warning in the log', async (t) =>
   assert.equal(entry.dataset.kind, 'advisory');
   assert.match(entry.firstChild.textContent, /taxiing/);
   assert.doesNotMatch(entry.firstChild.textContent, /Heads up/);
+  planes.push(jet(14, { hex: 'bbb222' }));
+  await page.tick(5);
+  assert.match(page.said().bar, /or less$/);
+  sameReadout(page);
 });
 
 test('while the runways are not known every Clear says so, and they are asked for each minute and taken up in place', async (t) => {
@@ -1170,6 +1176,7 @@ test('an aircraft the feed has lost is still held for after the slider or the mi
       rows = [];
       await page.tick(5);
       assert.equal(page.said().what, 'until it is quiet', 'on an estimate');
+      sameReadout(page);
       await there(page);
       assert.equal(page.said().what, 'until it is quiet');
       await page.tick(12);
@@ -1498,6 +1505,46 @@ for (const pointerType of ['mouse', 'touch', 'pen']) {
   });
 }
 
+function sameReadout(page) {
+  const heading = page.$('setup-status');
+  assert.equal(heading.className, page.$('bar').className);
+  for (const field of ['.word', '.count', '.note', '.failure', '.age']) {
+    assert.equal(heading.querySelector(field).textContent, page.$('bar').querySelector(field).textContent, field);
+  }
+}
+
+test('Setup matches Heads up without a countdown when a lost flight might still be audible', async (t) => {
+  const page = await once(t, [jet(14)]);
+  const [w] = latest(page, 'update').windows;
+  Object.assign(w, { start: page.now(), unsure: true });
+  await page.send('hfs:audibility', null);
+  assert.equal(page.said().what, 'an aircraft may still be audible');
+  assert.equal(page.said().bar, '');
+  checkState(page, 'soon', 'Heads up');
+});
+
+test('Setup carries both qualifications when a match arrives after confirmation', async (t) => {
+  let km = 0;
+  const site = saved({ runways: undefined });
+  const page = await open(t, { saved: site, answer: (url) => url.includes('geocode') ? Response.json(site.site) : sky([jet(km, { flight: 'FIRST' })]) });
+  km = -7;
+  await page.tick(5);
+  assert.equal(page.said().what, 'Checking flight data');
+  sameReadout(page);
+  await page.tick(19);
+  page.$('change').dispatchEvent(new Event('click'));
+  assert.equal(page.said().note, 'Takeoffs not predicted');
+  sameReadout(page);
+  await page.tick(1);
+  await match(page, 'aaa111');
+  assert.equal(page.said().note, 'Mic hears FIRST\nTakeoffs not predicted');
+  sameReadout(page);
+  await page.tick(2);
+  await page.advance(1);
+  assert.equal(page.said().note, 'Takeoffs not predicted');
+  sameReadout(page);
+});
+
 test('setup follows a new Hold, its countdown, a failed refresh and expiry while open', async (t) => {
   let ac = [];
   const page = await open(t, { saved: saved(), answer: () => ac ? sky(ac) : new Response('', { status: 503 }) });
@@ -1505,6 +1552,7 @@ test('setup follows a new Hold, its countdown, a failed refresh and expiry while
   const heading = page.$('setup-status');
   function agrees(word) {
     assert.ok(page.$('settings').open);
+    sameReadout(page);
     assert.equal(heading.hidden, false);
     assert.equal(heading.className, page.said().state);
     assert.equal(heading.querySelector('.word').textContent, word);
