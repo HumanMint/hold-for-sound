@@ -105,7 +105,7 @@ const KEEP = 300_000; // ms of the past kept
 // shortcut: this repeats bookkeeping hear.js does for itself, because hear.js only gives out a
 // track's pitch over time, not its level; use the engine's if it grows a level() beside curve().
 export function createForecast() {
-  const planes = new Map();
+  const planes = Object.assign(new Map(), { version: 0 }); // raised by every update, which changes them in place
   const banner = []; // Holds at this set and mic place, with a null end while still holding.
   let before = null; // when the update before this one was
   return {
@@ -118,6 +118,7 @@ export function createForecast() {
       if (banner.length > 60) banner.shift();
     },
     update({ at, tracks }) {
+      planes.version++;
       for (const w of tracks) {
         let plane = planes.get(w.hex);
         if (!plane) planes.set(w.hex, (plane = { hex: w.hex, pts: [] }));
@@ -197,12 +198,13 @@ export const UNCHANGED = { t: 50, at: 50, db: 0.2 };
 export function curve(plane, shown, from, to, floor) {
   const least = floor + LOW;
   const inView = (p) => p.at >= from && p.at <= to;
-  const newest = runs(plane, from, to, least).flat();
+  const cut = runs(plane, from, to, least);
+  const newest = cut.flat();
   const top = newest.reduce((most, p) => (inView(p) && p.db > (most?.db ?? least) ? p : most), null);
   if (!top) return null;
   const anchor = (shown !== plane.pts && shown[plane.pts.indexOf(top)]) || top;
   return {
-    lines: shown === plane.pts ? runs(plane, from, to, least) : runs({ pts: shown }, from, to, least),
+    lines: shown === plane.pts ? cut : runs({ pts: shown }, from, to, least),
     loud: top.db >= floor,
     at: top.at,
     peaked: !newest.some((p) => !inView(p) && p.db > top.db),
@@ -236,13 +238,16 @@ function joined(spans) {
     }, []);
 }
 
+// What audible() last gave: the timeline is drawn many times between updates.
+let kept = {};
 // When the page holds, for the rail under the timeline: [[from, to], ...] in ms. Up to `at`, the
 // moment of the newest flight data, it is what was predicted at the time, from the paths kept. From
 // `at` on it is the page's own audible `windows` and nothing else, so the timeline cannot show a hold
 // that the banner does not have. `shown` are the stretches the banner itself said Hold, which include
 // the few seconds it waits before calling a hold over, so the rail never ends before the banner does.
 export function held(planes, windows, at, floor, shown = []) {
-  const past = audible(planes, floor).filter(([from]) => from < at).map(([from, to]) => [from, Math.min(to, at)]);
+  if (kept.planes !== planes || kept.version !== planes.version || kept.floor !== floor) kept = { planes, version: planes.version, floor, spans: audible(planes, floor) };
+  const past = kept.spans.filter(([from]) => from < at).map(([from, to]) => [from, Math.min(to, at)]);
   const ahead = windows.filter((w) => !w.unsure && w.end > at).map((w) => [Math.max(w.start, at), w.end]); // an aircraft the page lost track of is no hold
   return joined([...past, ...ahead, ...shown.map((s) => [...s])]);
 }

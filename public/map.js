@@ -735,10 +735,12 @@ function animate() {
 }
 function loop(ts) {
   frameId = 0;
-  if (ts - lastFrame >= 60) {
-    lastFrame = ts;
-    draw();
+  if (ts - lastFrame < 60) {
+    if (onScreen) frameId = requestAnimationFrame(loop); // too soon to draw, so nothing to work out
+    return;
   }
+  lastFrame = ts;
+  draw();
   animate();
 }
 function run() {
