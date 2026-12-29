@@ -233,10 +233,8 @@ const contacts = limits({ file: deliver && STATE_DIR ? join(STATE_DIR, 'contact.
 const sendContact = deliver && dispatch({ line: contactLine, deliver });
 function overBudget(now) {
   while (spent.length && now - spent[0] >= 30 * DAY) spent.shift();
-  const first = spent.findIndex((at) => now - at < DAY);
-  const today = first < 0 ? 0 : spent.length - first;
   const until = Math.max(
-    today >= BUDGET.day ? spent.at(-BUDGET.day) + DAY : 0,
+    spent.length >= BUDGET.day ? spent.at(-BUDGET.day) + DAY : 0,
     spent.length >= BUDGET.week ? spent.at(-BUDGET.week) + 7 * DAY : 0,
     spent.length >= BUDGET.month ? spent.at(-BUDGET.month) + 30 * DAY : 0,
   );

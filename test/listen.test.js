@@ -400,12 +400,9 @@ test('what is heard is said in words that change only with the facts', () => {
   assert.deepEqual(say({ status: { ready: false, signal: false, heard: [] }, name }), ['No microphone signal', 'Check it is not muted and the right input is chosen.']);
   // Only what the engine says now decides the words. Once it withdraws a match and reports noise with
   // that aircraft as the one candidate, the aircraft is no longer named as heard: the noise may be
-  // something else. (Case: noise ahead of a silent tracked aircraft.) That holds
-  // whatever else is passed in, such as a note of how it was named a second ago.
+  // something else. (Case: noise ahead of a silent tracked aircraft.)
   const withdrawn = status([heardAs(null, 'level', ['bbb222'])]);
-  for (const was of ['envelope', 'doppler']) {
-    assert.deepEqual(say({ status: withdrawn, name, matched: new Map([['bbb222', was]]) }), ['Unmatched noise', 'Could be N123AB.']);
-  }
+  assert.deepEqual(say({ status: withdrawn, name }), ['Unmatched noise', 'Could be N123AB.']);
   assert.deepEqual(say({ status: status([{ ...heardAs(null, 'level', ['aaa111']), hum: true }]), name }), ['Steady noise', '']);
   assert.deepEqual(say({ status: status([{ ...heardAs(null, 'level'), hum: true }]), name }), ['Steady noise', '']);
   assert.equal(body(status([heardAs(null, 'level', ['aaa111'])])), 'Could be UAL12.');
@@ -637,8 +634,7 @@ test('two tunings are the same when the page would treat them the same', () => {
   assert.ok(!sameTuning({ floor: null, trim: {} }, { floor: 0, trim: {} }));
 });
 
-test('a forecast that comes mid-ease eases on from what is drawn, not from the forecast before', async () => {
-  const { createForecast } = await import('../public/listen-view.js');
+test('a forecast that comes mid-ease eases on from what is drawn, not from the forecast before', () => {
   const T = 1_800_000_000_000;
   const path = (db) => Array.from({ length: 60 }, (_, i) => ({ t: i * 2, heardAt: i * 2, x: 0, y: 0, alt: 300, dist: 300, db }));
   const f = createForecast();

@@ -83,10 +83,9 @@ async function run(t, { lax, since, gain, seed = 1, offset = 0, seconds, again, 
     announce(id, at) {
       fromFrame = id ? (at - start) * perMs : 0;
       send('hfs:share', { id, since: at });
-      core.share?.(at, (d) => share.heard(d));
+      core.share(at, (d) => share.heard(d));
     },
   });
-  if (!core.share) page.doc.addEventListener('hfs:heard', (e) => share.heard(e.detail));
   page.doc.addEventListener('hfs:update', (e) => core.update(e.detail));
   for (const name of ['update', 'status', 'tune']) page.doc.addEventListener('hfs:' + name, (e) => share[name](e.detail));
   const feed = page.events.findLast(([name]) => name === 'update')[1];
@@ -95,9 +94,7 @@ async function run(t, { lax, since, gain, seed = 1, offset = 0, seconds, again, 
   share.status(page.events.findLast(([name]) => name === 'status')[1]);
   core.begin('mic', rate / Math.ceil(rate / 48000));
   const input = gap && await microphone(t, gap, rate, (b) => {
-    // On an older worklet the only start available was inferred from the block length.
-    const first = b.first ?? b.frame - b.pcm.length;
-    core.hear(b.pcm, start + b.frame / perMs, b.clipped, first >= fromFrame, b.channel);
+    core.hear(b.pcm, start + b.frame / perMs, b.clipped, b.first >= fromFrame, b.channel);
   });
   function consent() {
     share.start();

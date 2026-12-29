@@ -521,7 +521,7 @@ export function restore(text) {
 const canon = ({ floor, trim }) => JSON.stringify([floor ?? null, Object.entries(trim ?? {}).sort()]);
 export const sameTuning = (a, b) => canon(a) === canon(b);
 
-// What is learned belongs to one set and one environment. 3 decimals is about 100 m.
+// What is learned belongs to one set and one environment.
 // The exact place, as app.js sees it: it drops its tuning whenever the coordinates change at all, so
 // two addresses a few metres apart are two sets here too.
 export const siteKey = (site, env) => `${site.lat},${site.lon} ${env}`;

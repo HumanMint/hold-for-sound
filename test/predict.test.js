@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ENVIRONMENTS, predict, predictAt, ifDeparts, unseen, windEnds } from '../public/predict.js';
+import { ENVIRONMENTS, predict, ifDeparts, unseen, windEnds } from '../public/predict.js';
 import { remember, motion } from '../public/motion.js';
 import { status } from '../public/status.js';
 

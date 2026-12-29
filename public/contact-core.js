@@ -1,7 +1,7 @@
 // What the contact form says after a send, with no page in it. `res` is the server's answer, or null
 // when none came (the wait ran out or the connection dropped): the message may have gone, or not.
 
-import { retryAfter, retryIn } from './feed.js?v=3';
+import { retryAfter, retryIn } from './feed.js';
 
 export const WAIT_MS = 20_000; // how long the page waits for an answer; the server answers well within it
 export const UNCONFIRMED = 'Delivery unconfirmed';

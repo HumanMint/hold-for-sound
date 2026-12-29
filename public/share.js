@@ -5,8 +5,8 @@
 // The line under the switch is the consent: it must go on saying everything that is sent, the
 // spectrogram and what can show in it included. Change it when share-core.js sends anything new.
 
-import { createShare } from './share-core.js?v=7';
-import { retryAfter } from './feed.js?v=3';
+import { createShare } from './share-core.js';
+import { retryAfter } from './feed.js';
 
 const send = (name, detail) => document.dispatchEvent(new CustomEvent(name, { detail }));
 // The switch is remembered in this browser. A page loaded with it on starts a new session. A tab

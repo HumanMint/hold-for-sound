@@ -18,9 +18,6 @@
 //       Pass clipped when samples were checked before averaging. Otherwise the raw samples are checked here.
 //   FREQS, BINS, FMIN, FMAX                    Centre frequency in Hz of each of the 304 bins. They are
 //       log spaced, 48 to the octave, from 50 Hz to about 4 kHz: FREQS[b] = FMIN * 2 ** (b / 48).
-//   ear.quiet                                  Float32Array(BINS): the usual level of each bin, in dB,
-//       updated in place, though not while a noise is going on. This is the background as a spectrum;
-//       `db - above` is the same thing.
 //
 //   ear.update({ at, tracks, trim, floor })    Pass every `hfs:update`: its `at`, its `tracks`, its
 //       `floor`, and the `trim` that was in effect for those tracks (what was last sent in `hfs:tune`).
@@ -1103,7 +1100,6 @@ export function createEar({ sampleRate, sharing = false }) {
   }
 
   return {
-    quiet,
     forget: reset,
     status: () => last < lastClip + LAG ? { ...state, clipping: true } : state,
     whole: () => meter.state,

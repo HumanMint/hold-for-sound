@@ -95,7 +95,7 @@ test('a backtracking aircraft that slows with its position stuck is no takeoff',
     const ac = { hex: 'back01', category: 'A3', alt_baro: 'ground', lat: 34, lon: lon(-4500 + pos * 7), gs, true_heading: 90, track: 90, seen_pos: s - pos };
     const now = T0 + s * 1000;
     remember(history, [ac], now);
-    const { tracks, windows } = follow(known, [ac], now, site, () => ({ ...ENVIRONMENTS.outdoors, runways, motion: motion(history.get(ac.hex)) }));
+    const { windows } = follow(known, [ac], now, site, () => ({ ...ENVIRONMENTS.outdoors, runways, motion: motion(history.get(ac.hex)) }));
     const told = status(windows.map((w) => ({ ...w, start: now + w.startS * 1000, end: now + w.endS * 1000 })), now, now);
     return [windows[0]?.phase, told.state, !!told.unsure];
   });
