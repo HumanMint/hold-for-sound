@@ -4,11 +4,8 @@
 
 import { CLASS_NAME } from './predict.js';
 import { engine, ENGINE_NAME } from './engine.js';
+import { mmss } from './map-geo.js';
 
-const mmss = (ms) => {
-  const s = Math.max(0, Math.round(ms / 1000));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-};
 const num = (n) => Math.round(n).toLocaleString('en-US');
 const clock = (ms) => new Date(ms).toLocaleTimeString('en-GB'); // as the log reads
 const cap = (s) => s[0].toUpperCase() + s.slice(1);

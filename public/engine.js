@@ -1,6 +1,6 @@
 // What drives an aircraft, from what its feed row already says: its ICAO type designator (`t`), else
 // the size category its transponder reports. Pure, shared by the page and the tests.
-// Returns 'jet', 'turboprop', 'piston', 'prop' (a propeller, not known which), 'heli', or null.
+// Returns 'jet', 'turboprop', 'piston', 'heli', or null.
 // shortcut: a small hand-made table of common types and families. A type not in it is unknown: a size
 // category says nothing about the engine (a C-130 is a large turboprop, an SJ30 a light jet), except
 // that a rotorcraft is a helicopter. Grow the table from the session logs if many show as unknown.
@@ -22,4 +22,4 @@ export function engine({ t, category }) {
 
 // The icon's shape: everything with a propeller looks the same.
 export const shape = (kind) => (kind === 'turboprop' || kind === 'piston' ? 'prop' : kind ?? 'unknown');
-export const ENGINE_NAME = { jet: 'Jet', turboprop: 'Turboprop', piston: 'Piston propeller', prop: 'Propeller', heli: 'Helicopter' };
+export const ENGINE_NAME = { jet: 'Jet', turboprop: 'Turboprop', piston: 'Piston propeller', heli: 'Helicopter' };

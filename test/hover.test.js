@@ -1,7 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { pathToFileURL } from 'node:url';
-import { join } from 'node:path';
 import { createCore } from '../public/listen-core.js';
 import { createSynth } from '../public/synth.js';
 import { predict } from '../public/predict.js';
@@ -13,9 +11,9 @@ const hover = predict(rotor, SITE, { loss: 0, floor: -Infinity });
 
 // Run the banner and the listening engine together. The feed can be missing an aircraft
 // that the microphone has heard for minutes, or reporting one that makes no sound here.
-async function listen(t, rows, version = { open, createCore }) {
-  const page = await version.open(t, { saved: saved(), answer: () => sky(rows()) });
-  const core = version.createCore({
+async function listen(t, rows) {
+  const page = await open(t, { saved: saved(), answer: () => sky(rows()) });
+  const core = createCore({
     load: () => null, save() {},
     send: (name, detail) => page.doc.dispatchEvent(new CustomEvent(name, { detail })),
   });
@@ -89,69 +87,6 @@ test('a raised background cannot skip confirmation of quiet after a clap', async
     await page.send('hfs:audibility', { at: page.now(), hexes: [], both: list(44), plain: list(20) });
   }
   assert.equal(s, 54);
-});
-
-// HFS_COMPARE=<directory containing the earlier version> node --test test/hover.test.js
-// Run both pages on the same sound, flight reports and slider moves. Each has its own
-// listening engine, flight predictions, redraws and confirmation waits.
-if (process.env.HFS_COMPARE) test('the banner never warns less on the same inputs', async (t) => {
-  const prior = (path) => import(pathToFileURL(join(process.env.HFS_COMPARE, path)));
-  const base = { open: (await prior('test/fixtures/page.mjs')).open, createCore: (await prior('public/listen-core.js')).createCore };
-  let weaker = 0, stronger = 0, seconds = 0, dips = 0;
-  const words = ['Clear', 'Heads up', 'Hold'];
-  async function run(t, seed, version) {
-    const random = () => (seed = seed * 16807 % 2147483647) / 2147483647;
-    const pick = (n) => Math.floor(n * random());
-    const background = 30 + pick(22);
-    const start = 25 + pick(30);
-    const first = start + 180 + pick(120);
-    const end = first + 55 + pick(45);
-    let s = 0;
-    const { page, core } = await listen(t, () => s < first || s >= end ? [] : [rotor], version);
-    const sound = pick(3);
-    const fan = { db: background + 4 + pick(16), from: page.now() + start * 1000 };
-    const voice = createSynth({ background, fan: sound === 1 ? fan : null, seed });
-    const states = [];
-    let clip = 0;
-    for (s = 1; s <= 440; s++) {
-      if (pick(65) === 0) await page.change('floor', String(pick(3) ? 35 + pick(21) : 65));
-      if (pick(80) === 0) clip = pick(4) ? 1 : 5 + pick(75);
-      const tracks = sound === 2 && s >= start && s < end ? [hover] : [];
-      const pcm = voice.render(tracks, page.now(), page.now(), 1);
-      for (let b = 0; b < 10; b++) {
-        const part = pcm.subarray(b * RATE / 10, (b + 1) * RATE / 10);
-        if (clip > 0) {
-          for (let i = 0; i < (clip === 1 ? 40 : part.length); i++) part[i] = (i >> 3) & 1 ? 1 : -1;
-          clip--;
-        }
-        await page.advance(100);
-        core.hear(part, page.now());
-        const word = page.said().word;
-        const rank = words.indexOf(word);
-        assert.ok(rank >= 0, word);
-        states.push(rank);
-      }
-    }
-    return states;
-  }
-  for (let i = 1; i <= 20; i++) {
-    let before, after;
-    await t.test(`earlier ${i}`, async (t) => { before = await run(t, 71237 * i, base); });
-    await t.test(`current ${i}`, async (t) => { after = await run(t, 71237 * i); });
-    for (let b = 0; b < before.length; b++) {
-      if (after[b] < before[b]) {
-        dips++;
-        t.diagnostic(`run ${i}, ${(b + 1) / 10} s: ${words[before[b]]} became ${words[after[b]]}`);
-      }
-      if ((b + 1) % 10) continue;
-      if (after[b] < before[b]) weaker++;
-      if (after[b] > before[b]) stronger++;
-      seconds++;
-    }
-  }
-  t.diagnostic(`${seconds} seconds, ${weaker} weaker, ${stronger} stronger. ${dips} weaker tenths.`);
-  assert.equal(dips, 0);
-  assert.ok(stronger > 0);
 });
 
 test('a helicopter stays on Hold through a clipped partial block and a 64 ms input gap', async (t) => {

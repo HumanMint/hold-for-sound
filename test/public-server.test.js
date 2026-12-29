@@ -186,38 +186,24 @@ test('only active opt-in permits optional activity and session writes; revocatio
 });
 
 test('provider throttling pauses every location including queued requests, then recovers', async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), 'hfs-feed-backoff-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  const clock = join(dir, 'clock');
-  const calls = join(dir, 'calls');
-  const mock = join(dir, 'fetch.mjs');
-  await writeFile(clock, '0');
-  await writeFile(calls, '');
-  await writeFile(mock, `import { readFileSync, appendFileSync } from 'node:fs';
-    const realNow = Date.now; Date.now = () => realNow() + Number(readFileSync(${JSON.stringify(clock)}, 'utf8'));
-    let n = 0;
-    globalThis.fetch = async () => {
-      appendFileSync(${JSON.stringify(calls)}, 'call\\n');
-      if (++n === 3) return Response.json({ ac: [], now: Date.now() });
-      return new Response('rate limit exceeded', { status: 429, headers: n === 1 ? { 'retry-after': '120' } : {} });
-    };`);
-  const { request } = await server(t, { REPLAY: '', NODE_OPTIONS: `--import=${mock}` });
-  const count = async () => readFile(calls, 'utf8').then(text => text.trim().split('\n').filter(Boolean).length);
+  const up = await upstream(t, (url, n) => n === 3 ? Response.json({ ac: [], now: Date.now() })
+    : new Response('rate limit exceeded', { status: 429, headers: n === 1 ? { 'retry-after': '120' } : {} }));
+  const { request } = await server(t, up.env);
   const [first, queued] = await Promise.all([
     request('/api/aircraft?lat=34&lon=-118'), request('/api/aircraft?lat=35&lon=-118'),
   ]);
   assert.equal(first.status, 429);
   assert.ok(Number(first.headers['retry-after']) >= 119);
   assert.equal(queued.status, 429);
-  assert.equal(await count(), 1, 'queued requests do not hammer an already throttled provider');
-  await writeFile(clock, '121000');
+  assert.equal(await up.count(), 1, 'queued requests do not hammer an already throttled provider');
+  await up.at(121_000);
   const again = await request('/api/aircraft?lat=36&lon=-118');
   assert.equal(again.status, 429);
   assert.ok(Number(again.headers['retry-after']) >= 119, 'a repeated throttle doubles the fallback delay');
-  await writeFile(clock, '180000');
+  await up.at(180_000);
   assert.equal((await request('/api/aircraft?lat=37&lon=-118')).status, 429);
-  assert.equal(await count(), 2);
-  await writeFile(clock, '245000');
+  assert.equal(await up.count(), 2);
+  await up.at(245_000);
   const recovered = await request('/api/aircraft?lat=38&lon=-118');
   assert.equal(recovered.status, 200);
   assert.deepEqual(JSON.parse(recovered.body).ac, []);
@@ -227,23 +213,12 @@ test('provider throttling pauses every location including queued requests, then 
 });
 
 test('an outage pauses the provider from its third failure, a minute at most, and never as busy or out of quota', async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), 'hfs-outage-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  const [clock, calls, down, mock, state] = ['clock', 'calls', 'down', 'fetch.mjs', 'state'].map((name) => join(dir, name));
-  await writeFile(clock, '0');
-  await writeFile(calls, '');
+  const up = await upstream(t, () => existsSync(join(dir, 'down')) ? new Response('', { status: 502 }) : Response.json({ ac: [], now: Date.now() }), { fast: true });
+  const [down, state] = ['down', 'state'].map((name) => join(up.dir, name));
   await writeFile(down, '');
-  await writeFile(mock, `import { readFileSync, appendFileSync, existsSync } from 'node:fs';
-    const realNow = Date.now; Date.now = () => realNow() + Number(readFileSync(${JSON.stringify(clock)}, 'utf8'));
-    const wait = setTimeout; globalThis.setTimeout = (fn, ms, ...rest) => wait(fn, Math.min(ms, 1), ...rest);
-    globalThis.fetch = async () => {
-      appendFileSync(${JSON.stringify(calls)}, 'call\\n');
-      return existsSync(${JSON.stringify(down)}) ? new Response('', { status: 502 }) : Response.json({ ac: [], now: Date.now() });
-    };`);
-  const { request } = await server(t, { REPLAY: '', STATE_DIR: state, NODE_OPTIONS: `--import=${mock}` });
-  const count = async () => (await readFile(calls, 'utf8')).trim().split('\n').filter(Boolean).length;
+  const { request } = await server(t, { ...up.env, STATE_DIR: state });
   const ask = async (s, ...lats) => {
-    await writeFile(clock, String(s * 1000));
+    await up.at(s * 1000);
     return Promise.all(lats.map((lat) => request(`/api/aircraft?lat=${lat}&lon=-118`)));
   };
   // Three places failing together are one failure, and the first two are tried again as ever.
@@ -253,18 +228,18 @@ test('an outage pauses the provider from its third failure, a minute at most, an
       assert.equal(res.headers['retry-after'], undefined);
     }
   }
-  assert.equal(await count(), 5, 'every one of them was asked for');
+  assert.equal(await up.count(), 5, 'every one of them was asked for');
   for (const res of await ask(23, 35, 36)) {
     assert.equal(res.status, 503);
     assert.ok(Number(res.headers['retry-after']) > 0 && Number(res.headers['retry-after']) <= 20, res.headers['retry-after']);
     assert.equal(JSON.parse(res.body).code, undefined);
     await assert.rejects(feedResponse(new Response(res.body, res)), { message: 'Flight-data service is unavailable. Retrying automatically.' });
   }
-  assert.equal(await count(), 5, 'the pause holds for every place');
+  assert.equal(await up.count(), 5, 'the pause holds for every place');
   const saved = JSON.parse(await readFile(join(state, 'adsb-lol.json'), 'utf8'));
   assert.deepEqual([saved.pausedUntil, saved.quota], [0, false], 'a restart asks again');
   for (let s = 25; s < 3600; s += 5) await ask(s, 34);
-  const hour = await count();
+  const hour = await up.count();
   assert.ok(hour >= 50 && hour <= 66, `${hour} in an hour of outage`);
   await rm(down);
   let s = 3600;
@@ -272,9 +247,9 @@ test('an outage pauses the provider from its third failure, a minute at most, an
   assert.ok(s <= 3665, `seen ${s - 3600} s after the provider is back`);
   // That success clears the count: the next failure is a first one.
   await writeFile(down, '');
-  const before = await count();
+  const before = await up.count();
   for (const after of [1, 12]) assert.equal((await ask(s + after, 35))[0].status, 502);
-  assert.equal(await count(), before + 2);
+  assert.equal(await up.count(), before + 2);
   // Failures from before a while in which nobody asked do not count.
   for (const after of [24, 400, 411]) assert.equal((await ask(s + after, 35))[0].status, 502);
   assert.equal((await ask(s + 422, 35))[0].status, 502);
@@ -300,35 +275,21 @@ test('a malformed successful upstream response never becomes an empty fresh sky'
 });
 
 test('an exhausted provider quota pauses every location until its reset, then recovers', async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), 'hfs-quota-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  const clock = join(dir, 'clock');
-  const calls = join(dir, 'calls');
-  const mock = join(dir, 'fetch.mjs');
-  await writeFile(clock, '0');
-  await writeFile(calls, '');
-  await writeFile(mock, `import { readFileSync, appendFileSync } from 'node:fs';
-    const realNow = Date.now; Date.now = () => realNow() + Number(readFileSync(${JSON.stringify(clock)}, 'utf8'));
-    let n = 0;
-    globalThis.fetch = async () => {
-      appendFileSync(${JSON.stringify(calls)}, 'call\\n');
-      if (++n === 1) return new Response('rate limit exceeded', { status: 429, headers: {
-        'retry-after': '9', 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '3600'
-      } });
-      return Response.json({ ac: [], now: Date.now() });
-    };`);
-  const { request } = await server(t, { REPLAY: '', NODE_OPTIONS: `--import=${mock}` });
+  const up = await upstream(t, (url, n) => n > 1 ? Response.json({ ac: [], now: Date.now() }) : new Response('rate limit exceeded', { status: 429, headers: {
+    'retry-after': '9', 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '3600'
+  } }));
+  const { request } = await server(t, up.env);
   const first = await request('/api/aircraft?lat=34&lon=-118');
   assert.equal(first.status, 429);
   assert.equal(JSON.parse(first.body).code, 'flight_quota');
   assert.ok(Number(first.headers['retry-after']) >= 3599);
-  await writeFile(clock, '960000');
+  await up.at(960_000);
   const paused = await request('/api/aircraft?lat=35&lon=-118');
   assert.equal(paused.status, 429);
   assert.equal(JSON.parse(paused.body).code, 'flight_quota');
   assert.ok(Number(paused.headers['retry-after']) >= 2638);
-  assert.equal((await readFile(calls, 'utf8')).trim(), 'call', 'no provider retry after the ordinary 15-minute backoff');
-  await writeFile(clock, '3601000');
+  assert.equal(await up.count(), 1, 'no provider retry after the ordinary 15-minute backoff');
+  await up.at(3_601_000);
   const recovered = await request('/api/aircraft?lat=36&lon=-118');
   assert.equal(recovered.status, 200);
   assert.deepEqual(JSON.parse(recovered.body).ac, []);
@@ -406,55 +367,31 @@ test('a full cache forgets its oldest answer, not every answer', async (t) => {
 const BUSY = '[{ hex: "abc123", lat: 33.955, lon: -118, alt_baro: 3000, gs: 250, track: 0, seen_pos: 0 }]';
 
 test('in public a busy sky\'s answer serves a place for 10 s, and adsb.lol stops before its daily budget, key or no key', async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), 'hfs-budget-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  const clock = join(dir, 'clock');
-  const calls = join(dir, 'calls');
-  const mock = join(dir, 'fetch.mjs');
-  await writeFile(clock, '0');
-  await writeFile(calls, '');
-  await writeFile(mock, `import { readFileSync, appendFileSync } from 'node:fs';
-    const realNow = Date.now; Date.now = () => realNow() + Number(readFileSync(${JSON.stringify(clock)}, 'utf8'));
-    globalThis.fetch = async () => { appendFileSync(${JSON.stringify(calls)}, 'call\\n'); return Response.json({ ac: ${BUSY}, now: Date.now() }); };`);
-  const { request } = await server(t, { REPLAY: '', ADSB_LOL_DAY: '2', NODE_OPTIONS: `--import=${mock}` });
-  const count = async () => (await readFile(calls, 'utf8')).trim().split('\n').filter(Boolean).length;
+  const up = await upstream(t, `() => Response.json({ ac: ${BUSY}, now: Date.now() })`);
+  const { request } = await server(t, { ...up.env, ADSB_LOL_DAY: '2' });
   assert.equal(JSON.parse((await request('/api/aircraft?lat=34&lon=-118')).body).every, 10);
-  await writeFile(clock, '8000');
+  await up.at(8000);
   assert.equal((await request('/api/aircraft?lat=34&lon=-118')).status, 200);
-  assert.equal(await count(), 1, 'answered from memory for 10 s');
-  await writeFile(clock, '11000');
+  assert.equal(await up.count(), 1, 'answered from memory for 10 s');
+  await up.at(11_000);
   assert.equal((await request('/api/aircraft?lat=34&lon=-118')).status, 200);
-  assert.equal(await count(), 2);
+  assert.equal(await up.count(), 2);
   const over = await request('/api/aircraft?lat=35&lon=-118');
   assert.equal(over.status, 429);
   assert.equal(JSON.parse(over.body).code, 'flight_quota');
   assert.ok(Math.abs(Number(over.headers['retry-after']) - 86_400) < 30, `paused until a day after the first request, got ${over.headers['retry-after']}`);
-  assert.equal(await count(), 2, 'no request past the budget');
-  await writeFile(clock, String(86_400_000 + 1000));
+  assert.equal(await up.count(), 2, 'no request past the budget');
+  await up.at(86_400_000 + 1000);
   assert.equal((await request('/api/aircraft?lat=35&lon=-118')).status, 200, 'a day later it goes on');
 });
 
 test('in public a quiet sky\'s answer serves a place for a minute, and the server, not the page, decides', async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), 'hfs-cadence-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  const clock = join(dir, 'clock');
-  const sky = join(dir, 'sky');
-  const calls = join(dir, 'calls');
-  const mock = join(dir, 'fetch.mjs');
-  await writeFile(clock, '0');
+  const up = await upstream(t, `() => Response.json({ ac: readFileSync(join(dir, 'sky'), 'utf8') === 'busy' ? ${BUSY} : [], now: Date.now() })`, { fast: true });
+  const sky = join(up.dir, 'sky');
   await writeFile(sky, 'quiet');
-  await writeFile(calls, '');
-  await writeFile(mock, `import { readFileSync, appendFileSync } from 'node:fs';
-    const realNow = Date.now; Date.now = () => realNow() + Number(readFileSync(${JSON.stringify(clock)}, 'utf8'));
-    const wait = setTimeout; globalThis.setTimeout = (fn, ms, ...rest) => wait(fn, Math.min(ms, 1), ...rest);
-    globalThis.fetch = async () => {
-      appendFileSync(${JSON.stringify(calls)}, 'call\\n');
-      return Response.json({ ac: readFileSync(${JSON.stringify(sky)}, 'utf8') === 'busy' ? ${BUSY} : [], now: Date.now() });
-    };`);
-  const { request } = await server(t, { REPLAY: '', NODE_OPTIONS: `--import=${mock}` });
-  const count = async () => (await readFile(calls, 'utf8')).trim().split('\n').filter(Boolean).length;
+  const { request } = await server(t, up.env);
   const at = async (s, path = '/api/aircraft?lat=34&lon=-118') => {
-    await writeFile(clock, String(s * 1000));
+    await up.at(s * 1000);
     const res = await request(path);
     assert.equal(res.status, 200);
     return JSON.parse(res.body);
@@ -464,45 +401,34 @@ test('in public a quiet sky\'s answer serves a place for a minute, and the serve
   assert.ok(first.left > 58 && first.left <= 60, `and how long it will go on giving this answer: ${first.left}`);
   const old = await at(59);
   assert.ok(old.left >= 0 && old.left <= 1, `which runs down: ${old.left}`);
-  assert.equal(await count(), 1, 'answered from memory for a minute');
+  assert.equal(await up.count(), 1, 'answered from memory for a minute');
   assert.ok(old.age >= 58 && old.age < 60, `the page is told how old it is: ${old.age}`);
   assert.equal((await at(61)).every, 60);
-  assert.equal(await count(), 2);
+  assert.equal(await up.count(), 2);
   await writeFile(sky, 'busy');
   assert.equal((await at(100, '/api/aircraft?lat=34&lon=-118&every=1')).every, 60, 'a page cannot ask for faster updates');
-  assert.equal(await count(), 2);
+  assert.equal(await up.count(), 2);
   assert.equal((await at(122)).every, 10, 'the next answer has an aircraft inbound');
   assert.equal((await at(130)).every, 10);
-  assert.equal(await count(), 3, 'answered from memory for 10 s');
+  assert.equal(await up.count(), 3, 'answered from memory for 10 s');
   await at(133);
-  assert.equal(await count(), 4);
+  assert.equal(await up.count(), 4);
   await writeFile(sky, 'quiet');
   assert.equal((await at(144)).every, 60, 'gone quiet again');
   await at(200);
-  assert.equal(await count(), 5);
+  assert.equal(await up.count(), 5);
 });
 
 test('a night of quiet sky, polled every 5 s, costs at most 60 adsb.lol requests an hour: 900 a day last 15 hours', async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), 'hfs-night-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  const clock = join(dir, 'clock');
-  const calls = join(dir, 'calls');
-  const mock = join(dir, 'fetch.mjs');
-  await writeFile(clock, '0');
-  await writeFile(calls, '');
-  await writeFile(mock, `import { readFileSync, appendFileSync } from 'node:fs';
-    const realNow = Date.now; Date.now = () => realNow() + Number(readFileSync(${JSON.stringify(clock)}, 'utf8'));
-    const wait = setTimeout; globalThis.setTimeout = (fn, ms, ...rest) => wait(fn, Math.min(ms, 1), ...rest);
-    globalThis.fetch = async () => { appendFileSync(${JSON.stringify(calls)}, 'call\\n'); return Response.json({ ac: [], now: Date.now() }); };`);
-  const { request } = await server(t, { REPLAY: '', NODE_OPTIONS: `--import=${mock}` });
-  const count = async () => (await readFile(calls, 'utf8')).trim().split('\n').filter(Boolean).length;
+  const up = await upstream(t, () => Response.json({ ac: [], now: Date.now() }), { fast: true });
+  const { request } = await server(t, up.env);
   // The page asks every 5 s, so a minute's answer is replaced by the poll at 60 s or the one at 65 s,
   // as the polls fall: here time runs on between them, so at 60.
   for (let s = 0; s < 3600; s += 5) {
-    await writeFile(clock, String(s * 1000));
+    await up.at(s * 1000);
     assert.equal((await request('/api/aircraft?lat=34&lon=-118')).status, 200);
   }
-  const hour = await count();
+  const hour = await up.count();
   assert.ok(hour >= Math.ceil(3600 / 65) && hour <= 60, `${hour} an hour`);
   // A busy hour, at 10 s answers, is 240 to 360: 900 would last under 4 hours.
   assert.ok(hour * 15 <= 900, `${hour} an hour: 15 hours cost ${hour * 15}`);
@@ -513,10 +439,8 @@ const RUNWAY_CSV = 'id,airport_ref,airport_ident,length_ft,width_ft,surface,ligh
   + '1,1,KTST,8000,150,ASP,1,0,09,33.99,-118.02,100,90,0,27,33.99,-117.98,100\n';
 
 test('beside a runway a quiet sky is asked about every 30 s: a quiet night there costs at most 120 adsb.lol requests an hour', async (t) => {
-  const up = await upstream(t, () => Response.json({ ac: [], now: Date.now() }));
-  const quick = join(up.dir, 'timeout.mjs'); // the queue's 1.6 s gap cut to a millisecond
-  await writeFile(quick, 'const wait = setTimeout; globalThis.setTimeout = (fn, ms, ...rest) => wait(fn, Math.min(ms, 1), ...rest);');
-  const s = await server(t, { ...up.env, TEST_RUNWAYS: RUNWAY_CSV, NODE_OPTIONS: `${up.env.NODE_OPTIONS} --import=${quick}` });
+  const up = await upstream(t, () => Response.json({ ac: [], now: Date.now() }), { fast: true });
+  const s = await server(t, { ...up.env, TEST_RUNWAYS: RUNWAY_CSV });
   const ask = async (sec, lat) => {
     await up.at(sec * 1000);
     const res = await s.request(`/api/aircraft?lat=${lat}&lon=-118`);
@@ -614,10 +538,8 @@ test('places within 160 m share one answer, and its next one; an answer never sa
   const up = await upstream(t, (url) => {
     const r = url.split('/point/')[1];
     return Response.json({ ac: [{ hex: 'abc123', r, lat: parseFloat(r) - 0.045, lon: -118, alt_baro: 3000, gs: 250, track: 0, seen_pos: 0, dst: 2.7, dir: 180 }], now: Date.now() });
-  });
-  const quick = join(up.dir, 'timeout.mjs'); // the queue's 1.6 s gap cut to a millisecond
-  await writeFile(quick, 'const wait = setTimeout; globalThis.setTimeout = (fn, ms, ...rest) => wait(fn, Math.min(ms, 1), ...rest);');
-  const s = await server(t, { ...up.env, NODE_OPTIONS: `${up.env.NODE_OPTIONS} --import=${quick}` });
+  }, { fast: true });
+  const s = await server(t, up.env);
   let n = 0;
   const ask = async (sec, lat, lon = -118) => {
     await up.at(sec * 1000);
@@ -679,14 +601,7 @@ test('a provider reset delay longer than a day is held to a day', async (t) => {
 });
 
 test('sharing: six live grants per client address, and posts capped per grant and per address each hour', async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), 'hfs-share-caps-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  const clock = join(dir, 'clock');
-  const mock = join(dir, 'clock.mjs');
-  await writeFile(clock, '0');
-  await writeFile(mock, `import { readFileSync } from 'node:fs';
-    const realNow = Date.now; Date.now = () => realNow() + Number(readFileSync(${JSON.stringify(clock)}, 'utf8'));`);
-  const { request, port } = await server(t, { LOG_DIR: join(dir, 'logs'), NODE_OPTIONS: `--import=${mock}` });
+  const { request, port, at } = await sharingServer(t);
   const grant = async (ip) => JSON.parse((await request('/api/sharing', { 'cf-connecting-ip': ip }, 'POST')).body);
   const pad = 'x'.repeat(60_000);
   const sent = new Map(); // token -> batches sent
@@ -697,7 +612,7 @@ test('sharing: six live grants per client address, and posts capped per grant an
     return (await request('/api/log', { 'cf-connecting-ip': ip, 'x-hfs-share': g.token }, 'POST', port, text)).status;
   };
   let minute = 0;
-  const later = () => writeFile(clock, String(++minute * 61_000)); // past the 600-a-minute API limit
+  const later = () => at(++minute * 61_000); // past the 600-a-minute API limit
 
   // One grant, posted to from four addresses: it stops at 24 MB.
   const one = await grant('192.0.2.20');
@@ -747,15 +662,19 @@ test('a public instance can sit behind the access password, and its pages run un
   assert.equal((await request('/app.js', { ...https, cookie: cookie.split(';')[0] })).status, 200);
 });
 
-// A fetch stand-in whose clock the test moves, counting calls; `answer(url, n)` gives the response.
-async function upstream(t, answer) {
+// A fetch stand-in whose clock the test moves, counting calls; `answer(url, n)` gives the response, and
+// can read files in `dir`. `fast` cuts the queue's 1.6 s gap to a millisecond.
+async function upstream(t, answer, { fast } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'hfs-upstream-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const [clock, calls, mock] = ['clock', 'calls', 'fetch.mjs'].map((name) => join(dir, name));
   await writeFile(clock, '0');
   await writeFile(calls, '');
-  await writeFile(mock, `import { readFileSync, appendFileSync } from 'node:fs';
+  await writeFile(mock, `import { readFileSync, appendFileSync, existsSync } from 'node:fs';
+    import { join } from 'node:path';
+    const dir = ${JSON.stringify(dir)};
     const realNow = Date.now; Date.now = () => realNow() + Number(readFileSync(${JSON.stringify(clock)}, 'utf8'));
+    ${fast ? 'const wait = setTimeout; globalThis.setTimeout = (fn, ms, ...rest) => wait(fn, Math.min(ms, 1), ...rest);' : ''}
     let n = 0;
     globalThis.fetch = async (url) => { appendFileSync(${JSON.stringify(calls)}, 'call\\n'); return (${answer})(String(url), ++n); };`);
   return {
@@ -897,14 +816,7 @@ test('one IPv6 /64 network is one client for every per-client limit', async (t) 
 });
 
 test('sharing: one address cannot fill the session slots by revoking, a closing page lets its grant go, and uploads are charged in bytes', async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), 'hfs-sessions-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  const clock = join(dir, 'clock');
-  const mock = join(dir, 'clock.mjs');
-  await writeFile(clock, '0');
-  await writeFile(mock, `import { readFileSync } from 'node:fs';
-    const realNow = Date.now; Date.now = () => realNow() + Number(readFileSync(${JSON.stringify(clock)}, 'utf8'));`);
-  const { request, port } = await server(t, { LOG_DIR: join(dir, 'logs'), NODE_OPTIONS: `--import=${mock}` });
+  const { request, port, at } = await sharingServer(t);
   const ask = (ip, token) => request('/api/sharing', { 'cf-connecting-ip': ip, ...(token ? { 'x-hfs-share': token } : {}) }, 'POST');
   const post = (g, ip, n, pad = '') => request('/api/log', { 'cf-connecting-ip': ip, 'x-hfs-share': g.token }, 'POST', port, JSON.stringify({ id: g.id, n, events: [{ k: 'mark', at: 0, heard: true, pad }] }));
 
@@ -920,7 +832,7 @@ test('sharing: one address cannot fill the session slots by revoking, a closing 
   const g = JSON.parse((await ask('192.0.2.51')).body);
   assert.equal((await request('/api/sharing?closing', { 'cf-connecting-ip': '192.0.2.51', 'x-hfs-share': g.token }, 'DELETE')).status, 200);
   assert.equal((await post(g, '192.0.2.51', 0)).status, 200, 'the last upload of a closing page');
-  await writeFile(clock, String(61_000));
+  await at(61_000);
   assert.equal((await post(g, '192.0.2.51', 1)).status, 403, 'given up a minute after the page closed');
 
   // 60 KB of three-byte characters is 20,000 characters: it is the bytes that are counted.
@@ -928,7 +840,7 @@ test('sharing: one address cannot fill the session slots by revoking, a closing 
   const pad = '€'.repeat(20_000);
   let ok = 0;
   for (let i = 0; i < 450; i++) {
-    if (i % 290 === 289) await writeFile(clock, String(61_000 * (2 + i / 289)));
+    if (i % 290 === 289) await at(61_000 * (2 + i / 289));
     const { status } = await post(big, '192.0.2.52', i, pad);
     if (status !== 200) { assert.equal(status, 429); break; }
     ok++;

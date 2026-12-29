@@ -1,5 +1,5 @@
 // Hourly model weather; the caller supplies the shared upstream queue and traffic-counting fetch.
-export const VARIABLES = 'temperature_2m,temperature_80m,temperature_120m,temperature_180m,wind_speed_10m,wind_speed_80m,wind_speed_120m,wind_speed_180m,wind_direction_10m,wind_direction_80m,wind_direction_120m,wind_direction_180m,cloud_cover,is_day,shortwave_radiation,boundary_layer_height';
+export const VARIABLES = 'temperature_2m,temperature_80m,wind_speed_10m,wind_speed_80m,wind_direction_10m,cloud_cover,is_day,shortwave_radiation';
 const HOUR = 3600_000;
 export function weatherCache(line, getJson, clock = Date.now) {
   const cache = new Map();
