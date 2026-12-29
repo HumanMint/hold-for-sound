@@ -5,7 +5,7 @@
 import { source } from './source.js';
 import { engine } from './engine.js';
 import { propagation, elevation } from './propagate.js';
-import { weatherLevel } from './weather.js';
+import { weatherLevel, freshWeather } from './weather.js';
 
 const FT = 0.3048;
 const KT = 0.5144;
@@ -122,12 +122,14 @@ function straight(ac, pos, alt0, vz, site) {
   const track = (ac.track ?? 0) * RAD;
   const selected = ac.nav_altitude_mcp == null ? null : ac.nav_altitude_mcp * FT - site.elevM;
   const toSelected = selected != null && (selected - alt0) * vz > 0; // only trust it if the aircraft is going that way
+  const vx = speed * Math.sin(track);
+  const vy = speed * Math.cos(track);
   return {
     at: (age) => {
       // Climb or descend to the selected altitude when broadcast, otherwise level off after 2 min.
       let alt = alt0 + vz * (toSelected ? age : Math.min(age, 120));
       if (toSelected) alt = vz > 0 ? Math.min(alt, selected) : Math.max(alt, selected);
-      return { x: pos.x + speed * Math.sin(track) * age, y: pos.y + speed * Math.cos(track) * age, alt: Math.max(alt, 100), vx: speed * Math.sin(track), vy: speed * Math.cos(track), vz: (alt <= 100 && vz <= 0) || (toSelected ? alt === selected : age >= 120) ? 0 : vz, speed, directionKnown: ac.track != null };
+      return { x: pos.x + vx * age, y: pos.y + vy * age, alt: Math.max(alt, 100), vx, vy, vz: (alt <= 100 && vz <= 0) || (toSelected ? alt === selected : age >= 120) ? 0 : vz, speed, directionKnown: ac.track != null };
     },
   };
 }
@@ -284,6 +286,19 @@ function takeoff(ac, pos, site, runways, alt0, m, heading) {
   };
 }
 
+// Takes a flight's next sample into the window at `h.floor`. done: the first audible stretch has ended,
+// with more than DIP_S of quiet after it; later ones are left for a later poll.
+function hear(h, heardAt, db, dist, alt, rough) {
+  if (!(db >= h.floor) || h.done) return;
+  if (h.win && heardAt - h.win.endS > DIP_S) {
+    if (h.win.endS >= 0) return (h.done = true);
+    h.win = null; // that pass was over before now
+  }
+  const win = (h.win ??= { startS: heardAt, peakDb: -Infinity, ...(rough && { rough: true }) });
+  win.endS = heardAt;
+  if (db > win.peakDb) Object.assign(win, { peakDb: db, peakDistM: dist, peakAltFt: alt / FT });
+}
+
 // Returns the first stretch of time this aircraft is predicted to be louder than `floor` at the site,
 // dips of up to DIP_S included, or null. Times are seconds from now (negative startS = already audible)
 // and include how long the sound takes to arrive. `runways` near the site let it recognise takeoffs and landings; `landed`
@@ -339,8 +354,6 @@ export function predictAt(ac, site, { loss, runways = [], landed = false, trim =
 
   const kind = engine(ac);
   const samples = [];
-  // done: the first audible stretch has ended, with more than DIP_S of quiet after it; later ones are
-  // left for a later poll
   const heard = floors.map((floor) => ({ floor, win: null, done: false }));
   // Start in the past: sound arriving now left the aircraft several seconds ago, and it may already be audible.
   for (let t = -30; t <= HORIZON_S; t += 2) {
@@ -361,18 +374,7 @@ export function predictAt(ac, site, { loss, runways = [], landed = false, trim =
         wall +
         ANCHOR_DB;
       samples.push({ t, heardAt, x: p.x, y: p.y, alt: p.alt, dist, db });
-      for (const h of heard) if (db >= h.floor && !h.done) {
-        if (h.win && heardAt - h.win.endS > DIP_S) {
-          if (h.win.endS >= 0) {
-            h.done = true;
-            continue;
-          }
-          h.win = null; // that pass was over before now
-        }
-        const win = (h.win ??= { startS: heardAt, peakDb: -Infinity, ...(p.spread > ROUGH_DEG * RAD && { rough: true }) });
-        win.endS = heardAt;
-        if (db > win.peakDb) Object.assign(win, { peakDb: db, peakDistM: dist, peakAltFt: p.alt / FT });
-      }
+      for (const h of heard) hear(h, heardAt, db, dist, p.alt, p.spread > ROUGH_DEG * RAD);
     }
   }
 
@@ -449,6 +451,28 @@ export function ifDeparts(ac, site, opts, inUse = new Set()) {
 // shortcut: by length alone; an airport's own fleet would be better, e.g. heavies at a short cargo field.
 const DEPARTS = [[2400, 'A5'], [1500, 'A3'], [900, 'A2'], [0, 'A1']];
 
+// Each of those classes taking off from each end of each runway, as { airport, runway, category, path }
+// lists, one an end, `path` being when each sample is heard and its level, in turn. The slider changes
+// only the floor these are held against, so the last set and settings are kept, and nothing older.
+let climbs = { key: '', ends: [] };
+function departures(site, opts) {
+  const { lat, lon, elevM } = site;
+  const { loss, runways, trim } = opts;
+  const key = JSON.stringify({ lat, lon, elevM, loss, runways, trim, weather: freshWeather(opts.weather, opts.weatherAt) });
+  if (climbs.key !== key) climbs = { key, ends: (runways ?? []).flatMap((rw) => {
+    // Every class that fits the runway is tried, not only the largest: tuning can make a smaller one
+    // the louder here, and its takeoff is the one that would be heard first.
+    const len = Math.hypot(...Object.values(local(rw.ends[0], rw.ends[1])));
+    const fits = DEPARTS.slice(DEPARTS.findIndex(([m]) => len >= m)).map(([, c]) => c);
+    return rw.ends.map((end) => fits.map((category) => {
+      const ac = { hex: `${rw.airport} ${end.id}`, category, alt_baro: 'ground', gs: 0, lat: end.lat, lon: end.lon, seen_pos: 0 };
+      const w = predict(ac, site, { ...opts, runways: [rw], landed: false, floor: -Infinity }); // lined up at the threshold
+      return { airport: rw.airport, runway: end.id, category, path: Float64Array.from(w?.path.flatMap((p) => [p.heardAt, p.db]) ?? []) };
+    }));
+  }) };
+  return climbs.ends;
+}
+
 // Takeoffs the feed may show too late: the feed often sees an aircraft only once it is rolling or
 // airborne, so a departure can be heard before the page has warned of it. For each runway end, the
 // takeoff of the loudest aircraft likely to use it, as predict() models it, if that would be heard at
@@ -457,24 +481,15 @@ const DEPARTS = [[2400, 'A5'], [1500, 'A3'], [900, 'A2'], [0, 'A1']];
 // `opts` as for predict(). Depends only on the set and the settings, not on the traffic.
 // Both directions count here: wind is too weak an assurance to hide an unseen departure.
 export function unseen(site, opts) {
-  return (opts.runways ?? [])
-    .flatMap((rw) => {
-      // Every class that fits the runway is tried, not only the largest: tuning can make a smaller one
-      // the louder here, and its takeoff is the one that would be heard first.
-      const len = Math.hypot(...Object.values(local(rw.ends[0], rw.ends[1])));
-      const fits = DEPARTS.slice(DEPARTS.findIndex(([m]) => len >= m)).map(([, c]) => c);
-      return rw.ends.map((end) => {
-        const heard = fits
-          .map((category) => {
-            const ac = { hex: `${rw.airport} ${end.id}`, category, alt_baro: 'ground', gs: 0, lat: end.lat, lon: end.lon, seen_pos: 0 };
-            const w = predict(ac, site, { ...opts, runways: [rw], landed: false }); // lined up at the threshold
-            return w && { airport: rw.airport, runway: end.id, category, leadS: w.startS - LINE_UP_S, peakDb: w.peakDb };
-          })
-          .filter(Boolean)
-          .sort((a, b) => a.leadS - b.leadS);
-        return heard[0];
-      });
-    })
+  return departures(site, opts)
+    .map((classes) => classes
+      .map(({ path, ...end }) => {
+        const h = { floor: opts.floor, win: null, done: false };
+        for (let i = 0; i < path.length; i += 2) hear(h, path[i], path[i + 1]);
+        return h.win && { ...end, leadS: h.win.startS - LINE_UP_S, peakDb: h.win.peakDb };
+      })
+      .filter(Boolean)
+      .sort((a, b) => a.leadS - b.leadS)[0])
     .filter(Boolean)
     .sort((a, b) => a.leadS - b.leadS);
 }

@@ -14,10 +14,15 @@ const PISTON = /^(C1\d\d|C2\d\d|C3\d\d|C4\d\d|[PT]2\d\d|T18\d|P28.|P32.|PA\d\d|B
 
 const BY_CATEGORY = { A7: 'heli' };
 
+// The order matters where the patterns overlap: C208 and BE20 are turboprops, BE40 a jet.
+const KINDS = [['heli', HELI], ['jet', JET], ['turboprop', TURBOPROP], ['piston', PISTON]];
+const known = new Map(); // type -> its kind by the table: predict.js asks for every sample of a path
 export function engine({ t, category }) {
-  // The order matters where the patterns overlap: C208 and BE20 are turboprops, BE40 a jet.
-  for (const [kind, re] of [['heli', HELI], ['jet', JET], ['turboprop', TURBOPROP], ['piston', PISTON]]) if (re.test(t ?? '')) return kind;
-  return BY_CATEGORY[category] ?? null;
+  if (!known.has(t)) {
+    if (known.size >= 1000) known.clear(); // the feed can send anything as a type
+    known.set(t, KINDS.find(([, re]) => re.test(t ?? ''))?.[0]);
+  }
+  return known.get(t) ?? BY_CATEGORY[category] ?? null;
 }
 
 // The icon's shape: everything with a propeller looks the same.

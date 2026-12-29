@@ -49,11 +49,13 @@ export function lateral(beta, lateralM) {
 // Doc 29 4.5.3 eq 4-15/4-16: additive engine-installation correction, not a loss.
 export function installation(phi, mount) {
   if (mount === 'prop') return 0;
-  if (mount !== 'wing' && mount !== 'fuselage') return Math.max(0, installation(phi, 'wing'), installation(phi, 'fuselage'));
   phi = Math.max(0, Math.min(90, phi)) * RAD;
-  const [a, b, c] = mount === 'wing' ? [0.0039, 0.062, 0.8786] : [0.1225, 0.329, 1];
-  return 10 * Math.log10((a * Math.cos(phi) ** 2 + Math.sin(phi) ** 2) ** b /
-    (c * Math.sin(2 * phi) ** 2 + Math.cos(2 * phi) ** 2));
+  const cos = Math.cos(phi) ** 2, sin = Math.sin(phi) ** 2, sin2 = Math.sin(2 * phi) ** 2, cos2 = Math.cos(2 * phi) ** 2;
+  const by = (a, b, c) => 10 * Math.log10((a * cos + sin) ** b / (c * sin2 + cos2));
+  const wing = mount === 'fuselage' ? 0 : by(0.0039, 0.062, 0.8786);
+  if (mount === 'wing') return wing;
+  const fuselage = by(0.1225, 0.329, 1);
+  return mount === 'fuselage' ? fuselage : Math.max(0, wing, fuselage);
 }
 
 export const elevation = (alt, ground) => Math.atan2(Math.max(0, alt), ground) / RAD;
