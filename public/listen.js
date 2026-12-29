@@ -516,7 +516,7 @@ function draw() {
   const along = calm.matches ? 1 : easeOut((now - since) / EASE_MS);
   let easing = false;
   for (const plane of planes.values()) {
-    if (plane.peak < floor + LOW) continue;
+    if (plane.peak < floor + LOW || plane.pts[0].at > to || plane.pts.at(-1).at < from) continue;
     const pts = along < 1 && plane.was ? eased(plane, along) : plane.pts;
     easing ||= pts !== plane.pts;
     // Whether it shows, its weight and its name are the newest forecast's; only the outline and the pole ease.
@@ -732,13 +732,16 @@ function hit(x, y) {
   return best;
 }
 
-// Four frames a second is as fast as the timeline moves a pixel, and every frame while a new forecast
-// eases in; one a second for people who have asked for less motion. Nothing is drawn while the page
-// is hidden or the panel is scrolled away.
+// Four frames a second is as fast as the timeline moves a pixel, and about 60 while a new forecast
+// eases in, however fast the screen; one a second for people who have asked for less motion. Nothing
+// is drawn while the page is hidden or the panel is scrolled away.
+let due = 0; // when the next frame may be drawn: counted on from the last, so a 75 or 144 Hz screen is not held under 60
 function tick() {
   if (!showing() || queued) return;
   queued = true;
-  requestAnimationFrame(() => {
+  requestAnimationFrame(function frame(ts) {
+    if (ts < due) return requestAnimationFrame(frame);
+    due = Math.max(due + 16, ts);
     queued = false;
     if (draw()) tick();
   });

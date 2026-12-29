@@ -249,6 +249,21 @@ test('the hold rail never shows a hold that the page does not have', () => {
   assert.equal(held(forecast.planes, windows(now), now.at, floor).length, 1);
 });
 
+test('the hold rail is worked out again after every update, though the aircraft are changed in place', () => {
+  const jet = plane({ hex: 'jet001', over: 20 });
+  const forecast = createForecast();
+  const floor = 45;
+  const seen = [[0, 3000], [10, 30_000], [20, 3000], [20, 30_000], [30, 3000]].map(([s, ft]) => {
+    const at = START + s * 1000;
+    forecast.update(update([(t) => ({ ...jet(t), alt_baro: ft })], s));
+    const rail = held(forecast.planes, [], at + 5000, floor);
+    assert.deepEqual(rail, audible(forecast.planes, floor).filter(([from]) => from < at + 5000).map(([from, to]) => [from, Math.min(to, at + 5000)]));
+    return JSON.stringify(rail);
+  });
+  seen.forEach((rail, i) => assert.notEqual(rail, seen[i - 1], 'each says something else'));
+  assert.notDeepEqual(held(forecast.planes, [], START + 35_000, 65), held(forecast.planes, [], START + 35_000, floor), 'and for another level');
+});
+
 test('the stretches predicted audible are the ones the banner counts down to', () => {
   const a = plane({ hex: 'aaa111', over: 60 });
   const b = plane({ hex: 'bbb222', over: 75 }); // overlaps the first
