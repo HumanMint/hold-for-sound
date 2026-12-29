@@ -5,7 +5,7 @@
 import { source } from './source.js';
 import { engine } from './engine.js';
 import { propagation, elevation } from './propagate.js';
-import { weatherLevel } from './weather.js';
+import { weatherLevel, freshWeather } from './weather.js';
 
 const FT = 0.3048;
 const KT = 0.5144;
@@ -400,7 +400,7 @@ export function predictAt(ac, site, { loss, runways = [], landed = false, trim =
 export function windEnds(rw, weather, now, inUse = new Set()) {
   const ends = rw.ends;
   if (ends.some(e => inUse.has(`${rw.airport} ${e.id}`))) return ends;
-  if (!weather || !Number.isFinite(now) || !Number.isFinite(weather.at) || now < weather.at || now - weather.at > 3600_000) return ends;
+  if (!freshWeather(weather, now)) return ends;
   const { wind_speed_10m: speed, wind_direction_10m: from } = weather;
   // shortcut: 3 m/s wind and 2 m/s along the runway are uncalibrated cutoffs; revisit with more departures.
   if (!Number.isFinite(speed) || speed < 3 || !Number.isFinite(from) || from < 0 || from > 360) return ends;

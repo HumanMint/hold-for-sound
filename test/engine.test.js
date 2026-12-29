@@ -53,5 +53,5 @@ test('the type designator decides, and the category only when the type is not in
 });
 
 test('every propeller has one icon, and an unknown one has its own', () => {
-  assert.deepEqual(['jet', 'turboprop', 'piston', 'prop', 'heli', null].map(shape), ['jet', 'prop', 'prop', 'prop', 'heli', 'unknown']);
+  assert.deepEqual(['jet', 'turboprop', 'piston', 'heli', null].map(shape), ['jet', 'prop', 'prop', 'heli', 'unknown']);
 });

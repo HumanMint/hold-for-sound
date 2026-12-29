@@ -9,7 +9,8 @@ import { status, steady, caution, staleAfter, SOON_MS } from './status.js';
 import { locate, blocked, failed, WAIT_MS } from './locate.js';
 import { engine, shape, ENGINE_NAME } from './engine.js';
 import { details, where } from './details.js';
-import { feedResponse, retryIn, pacer, stamp, again, ageOf, setBack, PAUSE_MS } from './feed.js?v=3';
+import { mmss } from './map-geo.js';
+import { feedResponse, retryIn, pacer, stamp, again, ageOf, setBack, PAUSE_MS } from './feed.js';
 
 const $ = (id) => document.getElementById(id);
 document.documentElement.dataset.started = ''; // boot.js: the page has started
@@ -20,10 +21,6 @@ $('change').addEventListener('click', () => {
   settings.scrollTop = 0;
 });
 $('close-settings').addEventListener('click', () => settings.close());
-const mmss = (ms, round = Math.round) => {
-  const s = Math.max(0, round(ms / 1000));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-};
 // The page is brought up to date every second. Only text that changed is touched, so nothing flickers
 // and hover, focus, and selection stay where they are.
 const put = (el, text) => {

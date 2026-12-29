@@ -3,7 +3,7 @@ import { engine } from './engine.js';
 
 // shortcut: inherited uncalibrated reference levels, not certification measurements.
 const CATEGORY = { A1: 68, A2: 76, A3: 80, A4: 82, A5: 86, A6: 98, A7: 78 };
-const ENGINE = { jet: 76, turboprop: 72, piston: 68, prop: 72, heli: 78 };
+const ENGINE = { jet: 76, turboprop: 72, piston: 68, heli: 78 };
 
 // shortcut: rough relative offsets only, NOT an EPNdB-to-dBA conversion. From EASA jet
 // certification workbook MAdB_JETS_20261112_: maximum lateral / approach by model family,
@@ -11,11 +11,7 @@ const ENGINE = { jet: 76, turboprop: 72, piston: 68, prop: 72, heli: 78 };
 // A319/320/321 include all -1/-2 variants respectively; B738 only 737-800; MD88 only MD-88.
 // Reproduction authorised with attribution: https://www.easa.europa.eu/copyright-disclaimer
 // Replace with appropriately licensed LAmax curves when available.
-const TYPE = {
-  A319: [2, 0], A320: [1, 1], A321: [5, 2], B738: [2, 2], B38M: [0, 0],
-  E170: [0, 0], E75L: [0, 0], E75S: [0, 0], E190: [0, 0],
-  CRJ7: [0, 0], CRJ9: [0, 0], E50P: [0, 0], E55P: [0, 0], MD88: [4, 0],
-};
+const TYPE = { A319: [2, 0], A320: [1, 1], A321: [5, 2], B738: [2, 2], MD88: [4, 0] };
 
 // shortcut: power thresholds are guesses, not observed throttle settings. Height is relative
 // to the runway for a departure, otherwise the set; level-off stops the climb power increment.
@@ -58,7 +54,7 @@ export function source(ac, p, trim = {}) {
   }
   // shortcut: propeller broadside lobe, and rotor descent BVI, are conservative guesses;
   // rotor variability is too large to justify reducing an entire class.
-  if (['piston', 'turboprop', 'prop'].includes(kind)) direct = 3 * (a == null ? 1 : Math.sin(a * Math.PI / 180) ** 2);
+  if (['piston', 'turboprop'].includes(kind)) direct = 3 * (a == null ? 1 : Math.sin(a * Math.PI / 180) ** 2);
   if (kind === 'heli') direct = state === 'descent' || state === 'approach' ? 8 : 0; // cancels descent's -4 and adds 4
   return base + type + power + direct + (trim[ac.category] ?? 0);
 }
