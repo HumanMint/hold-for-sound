@@ -60,6 +60,22 @@ function named({ at = [], each, ...run }) {
 }
 const aircraftNamed = (seconds) => Object.keys(seconds).filter((key) => !key.startsWith('null/'));
 
+test('the level with clips left in is the same whether or not any were reported, through gaps and mutes', () => {
+  const [plain, clipped] = [0, 1].map(() => createEar({ sampleRate: RATE }));
+  const pcm = createSynth({ sampleRate: RATE, background: 50, fan: { db: 62, from: START + 40_000 } }).render([], START, START, 90);
+  let gap = 0;
+  for (let i = 0, n = 0; i < pcm.length; n++) {
+    const block = pcm.subarray(i, (i += [1600, 700, 5000][n % 3]));
+    if (n === 300) gap = 2000;
+    for (const ear of [plain, clipped]) {
+      if (n === 350 || n === 352) ear.mute(n === 350);
+      ear.push(block, START + (i / RATE) * 1000 + gap, ear === clipped && [90, 91, 200, 320, 420].includes(n));
+    }
+    assert.deepEqual(clipped.whole(), plain.whole());
+  }
+  assert.equal(plain.whole().ready, true);
+});
+
 for (const repeat of [false, true]) {
   test(`${repeat ? 'a clap every ten seconds for three minutes' : 'one clap'} keeps the learned background`, () => {
     const ear = createEar({ sampleRate: RATE });

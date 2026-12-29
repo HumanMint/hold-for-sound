@@ -235,8 +235,9 @@ export function aWeight(hz) {
   return 1.585 * r * r;
 }
 
-// In-place FFT for one power-of-two size.
-function makeFft(n) {
+// In-place FFT for one power-of-two size, right up to bin `top` and unfinished above it: the last
+// passes, over blocks longer than that, need only the start of each.
+function makeFft(n, top) {
   const bits = Math.log2(n);
   const swap = new Uint32Array(n);
   const cos = new Float64Array(n / 2);
@@ -260,9 +261,10 @@ function makeFft(n) {
     }
     for (let size = 2; size <= n; size *= 2) {
       const half = size / 2;
+      const reach = Math.min(half, top + 1);
       const step = n / size;
       for (let i = 0; i < n; i += size) {
-        for (let j = 0, k = 0; j < half; j++, k += step) {
+        for (let j = 0, k = 0; j < reach; j++, k += step) {
           const a = i + j;
           const b = a + half;
           const xr = re[b] * cos[k] + im[b] * sin[k];
@@ -437,11 +439,11 @@ export function createEar({ sampleRate, sharing = false }) {
   const size = Math.round(sampleRate * WINDOW_S);
   const hop = Math.round(sampleRate * HOP_S);
   const n = 2 ** Math.ceil(Math.log2(size));
-  const fft = makeFft(n);
   const re = new Float64Array(n);
   const im = new Float64Array(n);
   const hann = Float64Array.from({ length: size }, (_, i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / size));
   const top = Math.ceil((FMAX * n) / sampleRate) + 1;
+  const fft = makeFft(n, top);
   const power = new Float64Array(top + 1); // per FFT bin; 1 = a full-scale tone
   const inBand = size / (3 * n); // turns a sum of `power` into mean-square level
 
@@ -582,8 +584,10 @@ export function createEar({ sampleRate, sharing = false }) {
     return n;
   }
 
-  function column(at) {
+  // `both`: the meter's window holds the same sound, so this one measurement is its reading too.
+  function column(at, both) {
     const loud = measure(buf);
+    if (both) meter.push(loud, at, off);
 
     const db = new Float32Array(BINS);
     for (let b = 0; b < BINS; b++) {
@@ -1125,7 +1129,10 @@ export function createEar({ sampleRate, sharing = false }) {
       }
       const before = lastClip;
       if (clipped) lastClip = endMs;
-      if (!sharing) filled = windows(pcm, endMs, whole, filled, (at) => meter.push(measure(whole), at, off));
+      // Each window holds the last sound pushed since it was emptied, and only a clip empties one
+      // without the other: as full as each other, they hold the same.
+      const both = !sharing && !clipped && fill === filled;
+      if (!sharing) filled = windows(pcm, endMs, whole, filled, (at) => both || meter.push(measure(whole), at, off));
       if (clipped) {
         // Start a fresh window so no tone or swell bridges the missing sound.
         // shortcut: after a full level window without three clean seconds, the gain may have changed.
@@ -1138,7 +1145,7 @@ export function createEar({ sampleRate, sharing = false }) {
         return [];
       }
       const made = [];
-      fill = windows(pcm, endMs, buf, fill, (at) => made.push(column(at)));
+      fill = windows(pcm, endMs, buf, fill, (at) => made.push(column(at, both)));
       return made;
     },
 
