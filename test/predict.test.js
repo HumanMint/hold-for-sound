@@ -346,6 +346,21 @@ test('takeoffs the feed may show too late: heard where a runway is near, not whe
   assert.equal(at('outdoors', { runways: big, trim: { A5: -20 } })[0]?.category, 'A3');
 });
 
+test('takeoffs remembered while the slider moves never stand in for another set or setting', async () => {
+  const at = 1_800_000_000_000;
+  const far = [{ airport: 'X', elevM: 0, ends: [{ id: '09', lat: 34.027, lon: lon(-1500) }, { id: '27', lat: 34.027, lon: lon(1500) }] }]; // 3 km off: weather counts
+  const base = { ...ENVIRONMENTS.outdoors, runways: far, trim: {}, weather: { at, temperature_2m: 10, temperature_80m: 12 }, weatherAt: at };
+  const changes = [{}, { floor: 70 }, { loss: 25 }, { runways: [{ ...far[0], elevM: 200 }] }, { trim: { A5: -20 } }, { weather: null }, { weatherAt: at + 3_600_001 }];
+  const cases = [...changes.map((change) => [site, { ...base, ...change }]), [{ ...site, lat: 34.01 }, base], [{ ...site, elevM: 90 }, base]];
+  const usual = unseen(site, base);
+  for (const [i, [set, opts]] of cases.entries()) {
+    const { unseen: afresh } = await import(`../public/predict.js?${i}`); // the module again, with nothing remembered
+    assert.deepEqual(unseen(set, opts), afresh(set, opts));
+    if (i) assert.notDeepEqual(unseen(set, opts), usual, `case ${i}`);
+    assert.deepEqual(unseen(site, base), usual);
+  }
+});
+
 test('a lightweight stage gives less protection than a purpose-built stage', () => {
   const at = (env, ac = inbound) => run(ac, env, { floor: -Infinity });
   assert.deepEqual(ENVIRONMENTS.warehouse, { loss: 25, floor: 30 });
